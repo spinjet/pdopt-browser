@@ -110,12 +110,13 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   const originalWidth = (await tutorial.boundingBox())!.width;
   await widthControl.press("ArrowRight");
   expect((await tutorial.boundingBox())!.width).toBeGreaterThan(originalWidth);
-  await page.setViewportSize({ width: 320, height: 844 });
+  await page.setViewportSize({ width: 320, height: 500 });
   await expect(widthControl).toBeHidden();
   await expectViewportLayout();
   await expect(
     page.getByRole("tabpanel", { name: "Data", exact: true }),
   ).toBeHidden();
+  expect((await steps.boundingBox())!.height).toBeGreaterThan(100);
   await expectTutorialToFitWidth();
   await tutorial.getByRole("button", { name: "Close tutorial" }).click();
   await page

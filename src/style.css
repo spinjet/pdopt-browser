@@ -1961,6 +1961,41 @@ footer {
     display: none;
   }
 }
+@media (max-width: 850px) and (max-height: 550px) {
+  .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px 10px;
+    padding: 6px 10px;
+  }
+  .topbar .project-name {
+    min-width: 0;
+    max-width: none;
+  }
+  .topbar .project-name input {
+    min-width: 0;
+    width: 100%;
+  }
+  .topbar nav {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .topbar nav button,
+  .workspace-tabs button {
+    padding: 6px 8px;
+  }
+  .statusbar,
+  .workspace-tabs,
+  .app-shell > footer,
+  .help-panel-header,
+  .help-panel-options {
+    padding-block: 6px;
+  }
+  .help-panel-header h2 {
+    margin-block: 0;
+  }
+}
 .about-dialog {
   width: min(44rem, calc(100vw - 32px));
 }
