@@ -42,8 +42,6 @@ async function toggleHelp() {
   await nextTick();
   const heading = document.getElementById("help-title");
   heading?.focus({ preventScroll: true });
-  if (window.matchMedia("(max-width: 1099px)").matches)
-    document.getElementById("help-panel")?.scrollIntoView({ block: "start" });
 }
 function closeHelp() {
   helpOpen.value = false;
