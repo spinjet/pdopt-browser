@@ -1015,6 +1015,7 @@ export const useProject = defineStore("project", () => {
     withProbabilities: boolean,
     direction: import("./graph-export").GraphDirection,
     colors: import("./graph-export").GraphRoleColors,
+    appearance: import("./graph-appearance").GraphAppearance,
   ) {
     if (withProbabilities && !current.value) {
       error.value =
@@ -1034,6 +1035,7 @@ export const useProject = defineStore("project", () => {
           posterior: withProbabilities ? results.value!.posterior : undefined,
           direction,
           highlights: { colors, targetIds: group?.targetIds ?? [] },
+          appearance,
         },
       },
       (x) => z.object({ svg: z.string() }).parse(x),

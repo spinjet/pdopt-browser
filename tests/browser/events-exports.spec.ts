@@ -480,3 +480,73 @@ test("auto layout and export use vertical hierarchy for bottom/top connections",
     else expect(parent).toBeGreaterThan(child);
   }
 });
+
+test("network export applies spacing and neutral node colours to the preview and downloads", async ({
+  page,
+}) => {
+  await page.goto(base);
+  await openDiscreteFixture(page, (project) => {
+    project.queryGroups[0].evidence = { [project.variables[1].id]: 1 };
+  });
+  await openExploration(page, "Network");
+  await page
+    .getByRole("region", { name: "Network editor" })
+    .getByRole("button", { name: "Export network image", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Export network image" });
+  const save = dialog.getByRole("button", { name: "Download network image" });
+  const preview = dialog.getByRole("img", {
+    name: "Preview of the exported network image",
+  });
+  async function currentPreview() {
+    await expect(save).toBeEnabled();
+    const url = (await preview.getAttribute("src"))!;
+    const svg = decodeURIComponent(url.slice(url.indexOf(",") + 1));
+    const [, width, height] = svg.match(
+      /<svg\s+width="(\d+)pt" height="(\d+)pt"/,
+    )!;
+    return { svg, width: Number(width), height: Number(height) };
+  }
+  await dialog
+    .getByRole("combobox", { name: "Layout direction" })
+    .selectOption("TB");
+  const initial = await currentPreview();
+  expect(initial.svg).toContain('fill="#dbeafe"');
+  expect(initial.svg).toContain('fill="#ffedc7"');
+
+  await dialog
+    .getByRole("slider", { name: "Within-layer spacing" })
+    .press("End");
+  const wider = await currentPreview();
+  expect(wider.width).toBeGreaterThan(initial.width);
+  await dialog
+    .getByRole("slider", { name: "Between-layer spacing" })
+    .press("End");
+  const taller = await currentPreview();
+  expect(taller.height).toBeGreaterThan(wider.height);
+
+  const neutral = dialog.getByRole("checkbox", { name: "No node colours" });
+  await neutral.check();
+  const uncoloured = await currentPreview();
+  expect(uncoloured.svg).not.toMatch(/#dbeafe|#ffedc7|#edf5f3|#487e79/);
+  expect(uncoloured.svg).toContain('stroke="#333333"');
+  expect(uncoloured.svg).toContain("Steel");
+  await expect(dialog.getByLabel("Evidence nodes")).toBeDisabled();
+
+  const svgDownload = page.waitForEvent("download");
+  await save.click();
+  expect(await readFile((await (await svgDownload).path())!, "utf8")).toBe(
+    uncoloured.svg,
+  );
+  await dialog
+    .getByRole("combobox", { name: "Image format" })
+    .selectOption("png");
+  const pngDownload = page.waitForEvent("download");
+  await save.click();
+  const png = await readFile((await (await pngDownload).path())!);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+
+  await expect(save).toBeEnabled();
+  await neutral.uncheck();
+  expect((await currentPreview()).svg).toBe(taller.svg);
+});

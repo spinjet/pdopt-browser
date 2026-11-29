@@ -3,6 +3,10 @@ import { instance } from "@viz-js/viz";
 import { stateLabel, evidenceLabel, type Project } from "./domain";
 import { contrastText, rgbFromHex } from "./colors";
 import { graphDirection, type GraphDirection } from "./graph-direction";
+import {
+  defaultGraphAppearance,
+  type GraphAppearance,
+} from "./graph-appearance";
 export { graphDirection, type GraphDirection } from "./graph-direction";
 let renderer: ReturnType<typeof instance> | undefined;
 export interface GraphRoleColors {
@@ -91,8 +95,9 @@ export function graphDot(
   posterior?: Record<string, number[]>,
   direction: GraphDirection = "auto",
   highlights?: GraphHighlights,
+  appearance: GraphAppearance = defaultGraphAppearance,
 ): string {
-  return layoutDot(p, posterior, direction, highlights);
+  return layoutDot(p, posterior, direction, highlights, appearance);
 }
 
 function layoutDot(
@@ -100,22 +105,27 @@ function layoutDot(
   posterior: Record<string, number[]> | undefined,
   direction: GraphDirection,
   highlights: GraphHighlights | undefined,
+  appearance: GraphAppearance,
   ports?: GraphPorts,
 ): string {
+  const { sameRank, betweenRanks, noNodeColours } = appearance;
+  const nodeFill = noNodeColours ? "#ffffff" : "#edf5f3";
+  const nodeOutline = noNodeColours ? "#333333" : "#487e79";
   const ids = new Map(p.variables.map((v, i) => [v.id, `n${i}`]));
   const lines = [
     "digraph PDOPT_BN {",
-    `graph [rankdir=${graphDirection(p, direction)}, splines=spline, outputorder=edgesfirst, bgcolor="white", pad="0.25", nodesep="0.78", ranksep="1.25"];`,
-    'node [shape=box, style="rounded,filled", fillcolor="#edf5f3", color="#487e79", fontname="Arial", fontsize=11, margin=0, width=0, height=0];',
+    `graph [rankdir=${graphDirection(p, direction)}, splines=spline, outputorder=edgesfirst, bgcolor="white", pad="0.25", nodesep="${sameRank}", ranksep="${betweenRanks}"];`,
+    `node [shape=box, style="rounded,filled", fillcolor="${nodeFill}", color="${nodeOutline}", fontname="Arial", fontsize=11, margin=0, width=0, height=0];`,
     'edge [color="#617985", arrowsize=0.75];',
   ];
+  const roleHighlights = noNodeColours ? undefined : highlights;
   for (const v of p.variables) {
     const observed = p.evidence[v.id] !== undefined;
-    const targetFill = highlights?.targetIds.includes(v.id)
-      ? highlights.colors.target
+    const targetFill = roleHighlights?.targetIds.includes(v.id)
+      ? roleHighlights.colors.target
       : undefined;
-    const evidenceFill = observed ? highlights?.colors.evidence : undefined;
-    const fill = evidenceFill ?? targetFill ?? "#edf5f3";
+    const evidenceFill = observed ? roleHighlights?.colors.evidence : undefined;
+    const fill = evidenceFill ?? targetFill ?? nodeFill;
     const header = targetFill ?? fill;
     const states: string[] = [];
     if (posterior) {
@@ -168,12 +178,13 @@ export async function graphSvg(
   posterior?: Record<string, number[]>,
   direction: GraphDirection = "auto",
   highlights?: GraphHighlights,
+  appearance: GraphAppearance = defaultGraphAppearance,
 ) {
   if (!p.variables.length)
     throw new Error("Add variables before exporting a network image.");
   const viz = await (renderer ??= instance());
   const ports = sharedPorts(p.edges);
-  let dot = graphDot(p, posterior, direction, highlights);
+  let dot = graphDot(p, posterior, direction, highlights, appearance);
   if (ports.size) {
     // Order the ports by neighbouring nodes in the initial layout, so edges
     // can fan out without crossing each other immediately at the node.
@@ -196,7 +207,7 @@ export async function graphSvg(
         entries.sort((a, b) => coord(a.neighbor) - coord(b.neighbor));
       }
     }
-    dot = layoutDot(p, posterior, direction, highlights, ports);
+    dot = layoutDot(p, posterior, direction, highlights, appearance, ports);
   }
   let svg = viz.renderString(dot, { format: "svg", engine: "dot" });
   svg = svg.replace(/<!DOCTYPE[\s\S]*?>/, "");

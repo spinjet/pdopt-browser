@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { GraphDirection, GraphRoleColors } from "./graph-export";
+import { defaultGraphAppearance, graphSpacing } from "./graph-appearance";
 import { useProject } from "./store";
 import { download, downloadBytes, svgToPng } from "./files";
 
@@ -10,6 +11,7 @@ const dialog = ref<HTMLDialogElement>();
 const format = ref<"svg" | "png">("svg");
 const direction = ref<GraphDirection>("auto");
 const colors = ref<GraphRoleColors>({ evidence: "#ffedc7", target: "#dbeafe" });
+const appearance = ref({ ...defaultGraphAppearance });
 const svg = ref("");
 const error = ref("");
 const rendering = ref(false);
@@ -34,6 +36,7 @@ async function render() {
       !!props.probabilities,
       direction.value,
       colors.value,
+      appearance.value,
     );
     if (image) svg.value = image.svg;
     else
@@ -113,12 +116,47 @@ function close() {
               <option value="RL">Right to left</option>
             </select>
           </label>
+          <label class="field">
+            Within-layer spacing
+            <input
+              type="range"
+              aria-label="Within-layer spacing"
+              :min="graphSpacing.sameRank.min"
+              :max="graphSpacing.sameRank.max"
+              step="0.01"
+              v-model.number="appearance.sameRank"
+              :disabled="rendering || saving"
+              @change="render"
+            />
+          </label>
+          <label class="field">
+            Between-layer spacing
+            <input
+              type="range"
+              aria-label="Between-layer spacing"
+              :min="graphSpacing.betweenRanks.min"
+              :max="graphSpacing.betweenRanks.max"
+              step="0.01"
+              v-model.number="appearance.betweenRanks"
+              :disabled="rendering || saving"
+              @change="render"
+            />
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              v-model="appearance.noNodeColours"
+              :disabled="rendering || saving"
+              @change="render"
+            />
+            No node colours
+          </label>
           <label class="field graph-colour">
             Evidence nodes
             <input
               type="color"
               v-model="colors.evidence"
-              :disabled="rendering || saving"
+              :disabled="rendering || saving || appearance.noNodeColours"
               @change="render"
             />
           </label>
@@ -127,7 +165,7 @@ function close() {
             <input
               type="color"
               v-model="colors.target"
-              :disabled="rendering || saving"
+              :disabled="rendering || saving || appearance.noNodeColours"
               @change="render"
             />
           </label>
