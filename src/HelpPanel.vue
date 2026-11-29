@@ -41,7 +41,7 @@ const tutorialHtml = markdown.render(help["../doc/help/cantilever.md"]);
 <template>
   <aside id="help-panel" class="help-panel" aria-labelledby="help-title">
     <header class="help-panel-header">
-      <h2 id="help-title">Help</h2>
+      <h2 id="help-title" tabindex="-1">Help</h2>
       <button @click="emit('close')" aria-label="Close tutorial">Close</button>
     </header>
     <div class="help-panel-options">
@@ -66,7 +66,6 @@ const tutorialHtml = markdown.render(help["../doc/help/cantilever.md"]);
     <div
       v-show="mode === 'tutorial'"
       class="tutorial-content"
-      tabindex="0"
       role="region"
       aria-label="Tutorial steps"
     >
@@ -75,7 +74,6 @@ const tutorialHtml = markdown.render(help["../doc/help/cantilever.md"]);
     <div
       v-show="mode === 'context'"
       class="tutorial-content"
-      tabindex="0"
       role="region"
       aria-label="Help for this view"
     >

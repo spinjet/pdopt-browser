@@ -1901,11 +1901,8 @@ footer {
   flex: 1;
 }
 .help-panel {
-  position: sticky;
-  top: 0;
   display: flex;
   flex-direction: column;
-  height: min(100dvh, 900px);
   min-width: 0;
   border-inline-start: 1px solid #ccd6dc;
   background: white;
@@ -1925,43 +1922,36 @@ footer {
   margin: 0;
 }
 .help-panel .tutorial-content {
-  flex: 1;
+  overflow: visible;
   overflow-wrap: anywhere;
-  overscroll-behavior: contain;
 }
-.help-panel .tutorial-content > h2 {
-  margin-top: 16px;
+.help-panel .tutorial-content img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+.help-panel .tutorial-content pre {
+  white-space: pre-wrap;
+}
+.help-panel .tutorial-content :is(th, td) {
+  padding-inline: 0.5em;
 }
 .help-width input {
   width: 100%;
 }
 @media (min-width: 1100px) {
   .workspace-body.with-help {
-    display: grid;
     grid-template-columns: minmax(0, 1fr) min(var(--help-width), 40vw);
+    align-items: start;
   }
-  .help-panel {
-    height: auto;
-    max-height: min(100dvh, 900px);
-    contain: size;
+  .with-help .workspace-stage {
+    align-self: start;
   }
 }
 @media (max-width: 1099px) {
-  .workspace-body.with-help {
-    --help-drawer-height: 44dvh;
-    padding-bottom: var(--help-drawer-height);
-  }
   .help-panel {
-    position: fixed;
-    inset: auto 0 0;
-    z-index: 90;
-    height: var(--help-drawer-height);
-    border: 0;
+    border-inline-start: 0;
     border-top: 1px solid #ccd6dc;
-    box-shadow: 0 -6px 20px #21374726;
-  }
-  .with-help .query-run {
-    bottom: var(--help-drawer-height);
   }
   .help-panel-options .help-width {
     display: none;
