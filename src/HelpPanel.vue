@@ -66,6 +66,7 @@ const tutorialHtml = markdown.render(help["../doc/help/cantilever.md"]);
     <div
       v-show="mode === 'tutorial'"
       class="tutorial-content"
+      tabindex="0"
       role="region"
       aria-label="Tutorial steps"
     >
@@ -74,6 +75,7 @@ const tutorialHtml = markdown.render(help["../doc/help/cantilever.md"]);
     <div
       v-show="mode === 'context'"
       class="tutorial-content"
+      tabindex="0"
       role="region"
       aria-label="Help for this view"
     >

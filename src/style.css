@@ -1904,12 +1904,14 @@ footer {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-block-size: 75dvh;
   border-inline-start: 1px solid #ccd6dc;
   background: white;
 }
 .help-panel-header,
 .help-panel-options {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1922,7 +1924,8 @@ footer {
   margin: 0;
 }
 .help-panel .tutorial-content {
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: auto;
   overflow-wrap: anywhere;
 }
 .help-panel .tutorial-content img {
@@ -1946,6 +1949,11 @@ footer {
   }
   .with-help .workspace-stage {
     align-self: start;
+  }
+  .help-panel {
+    position: sticky;
+    inset-block-start: 0;
+    max-block-size: calc(100dvh - 8rem);
   }
 }
 @media (max-width: 1099px) {
