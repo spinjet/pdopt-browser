@@ -6,14 +6,22 @@ import {
   validateProject,
   inferenceReady,
   resolveEvidence,
+  queryEvidenceReady,
 } from "./domain";
-import { parseCsv, configureVariable, prepareRows, train } from "./processing";
+import {
+  parseCsv,
+  configureVariable,
+  scanTrainingRows,
+  train,
+} from "./processing";
 import { infer, ModelError } from "./engine";
+import { columnMappingSchema, mapSourceVariables } from "./dataset-replacement";
 import { graphDirection } from "./graph-direction";
 const requestSchema = z.object({
   id: z.number().int(),
   op: z.enum([
     "import",
+    "replacement-preview",
     "column",
     "configure",
     "preview",
@@ -42,6 +50,21 @@ self.onmessage = async ({ data }) => {
         })
         .parse(raw);
       result = await parseCsv(p.csv, p.name, p.delimiter, p.tokens);
+    } else if (request.op === "replacement-preview") {
+      const p = z
+        .object({
+          project: z.unknown(),
+          dataset: datasetSchema,
+          mapping: columnMappingSchema,
+        })
+        .parse(raw);
+      const project = validateProject(p.project);
+      const variables = mapSourceVariables(project, p.dataset, p.mapping);
+      const { encoded: _, ...review } = scanTrainingRows(p.dataset, {
+        ...project,
+        variables,
+      });
+      result = review;
     } else if (request.op === "column") {
       const { columnRequestSchema, previewColumn } =
         await import("./data-columns");
@@ -160,6 +183,7 @@ self.onmessage = async ({ data }) => {
         }
       } else if (request.op === "infer") {
         inferenceReady(project);
+        project.queryGroups.forEach(queryEvidenceReady);
 
         const url = new URL(p.engineUrl!);
         if (url.origin !== self.location.origin)
@@ -239,23 +263,26 @@ self.onmessage = async ({ data }) => {
           result = { variable, excluded };
         } else if (request.op === "preview") {
           if (!p.dataset) throw new Error("Attach a source CSV first.");
-          const prepared = prepareRows(p.dataset, project);
-          result = {
-            retained: prepared.retained,
-            dropped: prepared.dropped,
-            outOfRange: prepared.outOfRange,
-            counts: project.variables.map((v, i) => {
-              const counts = v.states.map(() => 0);
-              if (v.columnId)
-                for (const row of prepared.encoded) counts[row[i]]++;
-              return counts;
-            }),
-          };
+          const { encoded: _, ...review } = scanTrainingRows(
+            p.dataset,
+            project,
+          );
+          result = review;
         } else {
           const o = z
-            .object({ method: z.enum(["mle", "dirichlet"]), alpha: z.number() })
+            .object({
+              method: z.enum(["mle", "dirichlet"]),
+              alpha: z.number(),
+              excludeIncompatible: z.boolean().optional(),
+            })
             .parse(p.options);
-          result = train(p.dataset, project, o.method, o.alpha);
+          result = train(
+            p.dataset,
+            project,
+            o.method,
+            o.alpha,
+            o.excludeIncompatible,
+          );
         }
       }
     }

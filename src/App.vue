@@ -2,6 +2,7 @@
 import {
   computed,
   defineAsyncComponent,
+  nextTick,
   ref,
   watch,
   onMounted,
@@ -35,6 +36,13 @@ const helpView = computed(() => {
   if (st.activeTab === "study") return studyView.value;
   return st.activeTab;
 });
+async function toggleHelp() {
+  helpOpen.value = !helpOpen.value;
+  if (!helpOpen.value) return;
+  await nextTick();
+  const heading = document.getElementById("help-title");
+  heading?.focus({ preventScroll: true });
+}
 function closeHelp() {
   helpOpen.value = false;
   document.getElementById("help-toggle")?.focus();
@@ -164,7 +172,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
           id="help-toggle"
           aria-controls="help-panel"
           :aria-expanded="helpOpen"
-          @click="helpOpen = !helpOpen"
+          @click="toggleHelp"
         >
           Help/Tutorial
         </button>

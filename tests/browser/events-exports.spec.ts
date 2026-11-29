@@ -23,13 +23,21 @@ async function init(page: Page) {
   await page
     .getByRole("combobox", { name: "Selected variable", exact: true })
     .selectOption({ label: "Temperature" });
+  await expect(
+    page.getByRole("spinbutton", { name: "Number of bins" }),
+  ).toHaveValue("5");
+  await page
+    .getByRole("region", { name: "Variable settings" })
+    .locator("summary")
+    .filter({ hasText: /^Advanced variable settings$/ })
+    .click();
   await page
     .getByRole("combobox", { name: "Binning method", exact: true })
     .selectOption("manual");
   await page
     .getByRole("textbox", { name: "Thresholds (comma-separated)", exact: true })
     .fill("5, 15");
-  await page.getByRole("button", { name: "Apply variable settings" }).click();
+  await page.getByRole("button", { name: "Apply settings and refit" }).click();
   await expect(
     page.getByText("3 EFFECTIVE STATES", { exact: true }),
   ).toBeVisible();
@@ -221,7 +229,7 @@ test("four-side connections, exact numeric events, image and dependent sample do
   const saved = JSON.parse(
     await readFile((await (await savePromise).path())!, "utf8"),
   );
-  expect(saved.schemaVersion).toBe(5);
+  expect(saved.schemaVersion).toBe(6);
   expect(saved.edges[0]).toMatchObject({
     sourceHandle: "top",
     targetHandle: "bottom",

@@ -219,12 +219,20 @@ test("numeric cuts, precision-only edits, missing rows and exact-boundary eviden
     .getByRole("combobox", { name: "Selected variable", exact: true })
     .selectOption({ label: "Temperature" });
   await page
+    .getByLabel("Representation", { exact: true })
+    .selectOption("discretised");
+  await page
+    .getByRole("region", { name: "Variable settings" })
+    .locator("summary")
+    .filter({ hasText: /^Advanced variable settings$/ })
+    .click();
+  await page
     .getByRole("combobox", { name: "Binning method", exact: true })
     .selectOption("manual");
   await page
     .getByRole("textbox", { name: "Thresholds (comma-separated)", exact: true })
     .fill("10");
-  await page.getByRole("button", { name: "Apply variable settings" }).click();
+  await page.getByRole("button", { name: "Apply settings and refit" }).click();
   await expect(
     page.getByText("2 EFFECTIVE STATES", { exact: true }),
   ).toBeVisible();

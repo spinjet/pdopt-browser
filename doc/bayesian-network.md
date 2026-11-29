@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     CSV[CSV and computed columns] --> Encode[Select variables and encode states]
-    Encode --> Rows[Filter incomplete and out-of-range rows]
+    Encode --> Rows[Review incompatible values and filter incomplete rows]
     Rows --> CPT[Count and train CPTs]
     CPT --> Query[Apply evidence and calculate posterior]
     Query --> Results[Marginals and ordered joint grids]
@@ -20,9 +20,9 @@ flowchart TD
 
 The CSV parser supports quoted fields, a UTF-8 BOM and explicit or detected delimiters. Headers must be unique and nonblank. The source hash identifies the exact text used for a saved dataset. A row can be missing for one variable and usable for another analysis. Network training excludes rows with missing data in any selected CSV-backed variable. The initial missing token is an empty field. Other strings are valid categories unless configured as missing.
 
-A categorical state is a distinct source string. A finite numeric state is a distinct finite number sorted numerically. A discretised variable maps a number to the count of internal cuts at or below it. State display labels and decimal places affect presentation.
+A categorical state is a distinct source string. A finite numeric state is a distinct finite number sorted numerically. A discretised variable maps a number to the count of internal cuts at or below it. State display labels and decimal places affect presentation. The default representation for all-finite numeric data is discretised when any value is fractional or at least five distinct integer values occur. Other columns default to categorical. A new discretised variable requests five equal-width bins. Constant columns cannot form two states.
 
-For equal-width bins, the span is split into equal intervals. Finite configured endpoints determine the corresponding ends of the span. On an unbounded side the observed extreme supplies the end for fitting. Quantile cuts use linear interpolation between adjacent sorted in-range samples at fractional rank `(n−1)k/B` for cut `k` of `B` bins. Repeated cuts collapse. Manual cuts are entered explicitly. New limits default to the observed finite extrema and the fitted numbers are stored. A cut is included in the bin on its right. The finite maximum is included in the last bin, so a cut at that endpoint can create a singleton. For cuts 10 and 20 and bounds 0 and 30, the states are `[0,10)`, `[10,20)` and `[20,30]`. Numeric observations outside finite limits are excluded from training and rejected as evidence.
+For equal-width bins, the span is split into equal intervals. Finite configured endpoints determine the corresponding ends of the span. On an unbounded side the observed extreme supplies the end for fitting. Quantile cuts use linear interpolation between adjacent sorted in-range samples at fractional rank `(n−1)k/B` for cut `k` of `B` bins. Repeated cuts collapse. Manual cuts are entered explicitly. New limits default to the observed finite extrema and the fitted numbers are stored. A cut is included in the bin on its right. The finite maximum is included in the last bin, so a cut at that endpoint can create a singleton. For cuts 10 and 20 and bounds 0 and 30, the states are `[0,10)`, `[10,20)` and `[20,30]`. Numeric observations outside finite limits are excluded from training and rejected as evidence. Replacing a CSV preserves fitted limits and cuts. When the new data contains unknown categorical or finite numeric states, or nonnumeric values for a discretised variable, review the incompatible rows before fitting. Retained counts are based on complete rows that can be encoded for every mapped source variable. A row with different problems can appear in more than one exclusion count.
 
 ## Training and exact inference
 

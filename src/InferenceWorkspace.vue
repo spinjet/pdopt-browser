@@ -3,6 +3,7 @@ import { computed, ref, watch, nextTick, toRef } from "vue";
 import { useProject } from "./store";
 import {
   inferenceReady,
+  queryEvidenceReady,
   stateLabel,
   evidenceLabel,
   resolveEvidence,
@@ -71,6 +72,7 @@ const queryError = computed(() => {
   try {
     inferenceReady(st.project);
     if (!active.value) return "Add a query to choose targets and evidence.";
+    queryEvidenceReady(active.value);
     resolveEvidence({ ...st.project, evidence: active.value.evidence ?? {} });
     validateQueries(st.project.variables, [active.value]);
     return "";
@@ -268,6 +270,23 @@ function exportGroup() {
     <section class="query-controls" aria-label="Query settings">
       <fieldset v-if="active" :key="active.id">
         <legend>Query evidence</legend>
+        <div
+          v-if="Object.keys(active?.evidenceReview ?? {}).length"
+          class="evidence-review"
+        >
+          <p>
+            Review evidence affected by changed states. Set new evidence below
+            or remove the previous condition.
+          </p>
+          <ul>
+            <li v-for="(previous, id) in active?.evidenceReview" :key="id">
+              {{ previous }}
+              <button @click="st.setEvidence(String(id), undefined)">
+                Remove previous condition
+              </button>
+            </li>
+          </ul>
+        </div>
         <div class="evidence-list">
           <EvidenceControl
             v-for="v in st.project.variables"

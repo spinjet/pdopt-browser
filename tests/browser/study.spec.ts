@@ -254,6 +254,7 @@ test("launches a query study, explores the predicted front and links plot select
   const selected = study.locator(".study-selection [role='status']");
   await expect(selected).toHaveText(/^[1-9][0-9,]* selected/);
   const plot = study.locator("canvas[aria-label='Pareto chart']");
+  await plot.scrollIntoViewIfNeeded();
   const bounds = (await plot.boundingBox())!;
   await page.mouse.move(bounds.x + 67, bounds.y + 10);
   await page.mouse.down();
@@ -277,7 +278,7 @@ test("launches a query study, explores the predicted front and links plot select
   const parallel = study.locator(
     "canvas[aria-label='Parallel coordinates chart']",
   );
-  await expect(parallel).toBeVisible();
+  await parallel.scrollIntoViewIfNeeded();
   const frame = (await parallel.boundingBox())!;
   // Width is the left axis. Drag an interval, then slide the interval while held.
   const x = frame.x + 66,
@@ -304,35 +305,30 @@ test("launches a query study, explores the predicted front and links plot select
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       ),
   );
-  const dot = await scatter
-    .locator("canvas")
-    .evaluate((canvas: HTMLCanvasElement) => {
-      const context = canvas.getContext("2d")!;
-      const pixels = context.getImageData(
-        0,
-        0,
-        canvas.width,
-        canvas.height,
-      ).data;
-      for (let i = 0; i < pixels.length; i += 4) {
-        if (
-          pixels[i] !== 189 ||
-          pixels[i + 1] !== 75 ||
-          pixels[i + 2] !== 24 ||
-          pixels[i + 3] !== 255
-        )
-          continue;
-        const bounds = canvas.getBoundingClientRect();
-        const pixel = i / 4;
-        return {
-          x: bounds.x + ((pixel % canvas.width) * bounds.width) / canvas.width,
-          y:
-            bounds.y +
-            (Math.floor(pixel / canvas.width) * bounds.height) / canvas.height,
-        };
-      }
-      return null;
-    });
+  const scatterCanvas = scatter.locator("canvas");
+  await scatterCanvas.scrollIntoViewIfNeeded();
+  const dot = await scatterCanvas.evaluate((canvas: HTMLCanvasElement) => {
+    const context = canvas.getContext("2d")!;
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (
+        pixels[i] !== 189 ||
+        pixels[i + 1] !== 75 ||
+        pixels[i + 2] !== 24 ||
+        pixels[i + 3] !== 255
+      )
+        continue;
+      const bounds = canvas.getBoundingClientRect();
+      const pixel = i / 4;
+      return {
+        x: bounds.x + ((pixel % canvas.width) * bounds.width) / canvas.width,
+        y:
+          bounds.y +
+          (Math.floor(pixel / canvas.width) * bounds.height) / canvas.height,
+      };
+    }
+    return null;
+  });
   expect(dot).not.toBeNull();
   await page.mouse.click(dot!.x, dot!.y);
   await expect(selected).toHaveText(/^1 selected/);
