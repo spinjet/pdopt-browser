@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import DatasetReplacement from "./DatasetReplacement.vue";
 import { useProject } from "./store";
 import { LIMITS } from "./domain";
 import { download } from "./files";
@@ -68,15 +69,7 @@ function applyColumn() {
 async function addColumn() {
   const index = added.value;
   if (index === undefined || !st.dataset || addedToNetwork.value) return;
-  const profile = st.dataset.profiles[index];
-  await st.configure(
-    "c" + index,
-    profile.numeric
-      ? profile.unique <= LIMITS.states
-        ? "finiteNumeric"
-        : "discretised"
-      : "categorical",
-  );
+  await st.configure("c" + index);
   if (addedToNetwork.value && st.activeTab === "data") {
     st.activeTab = "network";
     await nextTick();
@@ -118,8 +111,7 @@ function applyMissingTokens() {
     return;
   }
   if (JSON.stringify(tokens) !== JSON.stringify(st.project.missingTokens)) {
-    st.project.missingTokens = tokens;
-    st.touch("data");
+    void st.setMissingTokens(tokens);
   }
 }
 
@@ -248,6 +240,7 @@ async function cantileverExample() {
                 : "Import CSV"
             }}
           </button>
+          <DatasetReplacement :delimiter="delimiter" />
           <label class="data-delimiter"
             >CSV delimiter
             <select v-model="delimiter" :disabled="st.busy">

@@ -487,7 +487,7 @@ export function diagnosticProbabilities<
 >(study: Study, run: (project: Project) => Promise<T>) {
   const base: Project = {
     ...study.snapshot,
-    schemaVersion: 5,
+    schemaVersion: 6,
     evidence: {},
     queryGroups: [
       { id: study.groupId, name: "Study regions", targetIds: study.targetIds },

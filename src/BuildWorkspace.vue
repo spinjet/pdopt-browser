@@ -10,6 +10,7 @@ import {
   useVueFlow,
   type Connection,
 } from "@vue-flow/core";
+import { DEFAULT_BINS } from "./dataset-replacement";
 import { useProject } from "./store";
 import { cptSize, stateLabel, precisionWarning, type Variable } from "./domain";
 const st = useProject(),
@@ -22,11 +23,28 @@ function addManualNode() {
 }
 const method = ref<"mle" | "dirichlet">("dirichlet"),
   alpha = ref(1);
+const trainingDialog = ref<HTMLDialogElement>();
+const draftMethod = ref<"mle" | "dirichlet">("dirichlet");
+const draftAlpha = ref(1);
+function openTrainingSettings() {
+  draftMethod.value = method.value;
+  draftAlpha.value = alpha.value;
+  trainingDialog.value?.showModal();
+}
+function applyTrainingSettings() {
+  method.value = draftMethod.value;
+  alpha.value = draftAlpha.value;
+  trainingDialog.value?.close();
+}
 const canTrain = computed(
   () =>
     st.project.variables.length > 0 &&
     !st.cycles.length &&
-    (!!st.dataset || st.project.variables.every((v) => !v.columnId)),
+    !st.unmappedVariables.length &&
+    (!st.project.variables.some((v) => v.columnId) ||
+      (!!st.dataset &&
+        !!st.currentTrainingPreview?.retained &&
+        (!st.currentTrainingPreview.incompatibleRows || st.reviewIsCurrent))),
 );
 watch(
   () => [st.project.id, st.project.example],
@@ -76,7 +94,7 @@ const selectedEdge = ref(""),
   graphCanvas = ref<HTMLDivElement>();
 const representation = ref<Variable["representation"]>("categorical"),
   binMethod = ref<"manual" | "equalWidth" | "quantile">("equalWidth"),
-  bins = ref(3),
+  bins = ref(DEFAULT_BINS),
   manual = ref("");
 type Side = "left" | "right" | "top" | "bottom";
 const sourceSide = ref<Side>("right"),
@@ -119,6 +137,7 @@ const nodes = computed(() =>
       evidence: st.activeQuery?.evidence?.[v.id] !== undefined,
       trained: st.project.cpts.some((c) => c.variableId === v.id),
       cycle: st.cycles.includes(v.id),
+      unmapped: !!v.unmappedColumn,
     },
     selected: st.selected === v.id,
     sourcePosition: Position.Right,
@@ -166,7 +185,7 @@ function inspect(id: string) {
   if (v) {
     representation.value = v.representation;
     binMethod.value = v.binning?.method || "equalWidth";
-    bins.value = v.binning?.requestedBins || 3;
+    bins.value = v.binning?.requestedBins ?? DEFAULT_BINS;
     manual.value = v.binning?.cuts.join(", ") || "";
     lowerBound.value =
       v.binning?.bounds?.lower ?? (v.binning ? "unbounded" : "observed");
@@ -177,20 +196,20 @@ function inspect(id: string) {
   }
 }
 async function addColumn(i: number) {
-  const p = st.dataset!.profiles[i];
-  await st.configure(`c${i}`, p.numeric ? "discretised" : "categorical");
+  await st.configure(`c${i}`);
   if (st.selected) inspect(st.selected);
 }
-function configure() {
+async function configure() {
   if (!selected.value) return;
   if (
     st.project.cpts.length &&
     !confirm(
-      "Changing variable states or bins invalidates dependent CPTs and query results. Continue?",
+      "Changing variable states or bins requires retraining and makes query results stale. Continue?",
     )
   )
     return;
-  void st.configure(
+  const id = selected.value.id;
+  const applied = await st.configure(
     selected.value.columnId,
     representation.value,
     binMethod.value,
@@ -206,6 +225,7 @@ function configure() {
       max: customMax.value,
     },
   );
+  if (applied && selected.value?.id === id) inspect(id);
 }
 function connect(c: Connection) {
   if (c.source && c.target)
@@ -425,11 +445,13 @@ function parentAssignment(
                   <span>{{
                     data.cycle
                       ? "⚠ Cycle"
-                      : data.evidence
-                        ? "● Evidence"
-                        : data.trained
-                          ? "✓ Trained"
-                          : "○ Untrained"
+                      : data.unmapped
+                        ? "Unmapped"
+                        : data.evidence
+                          ? "● Evidence"
+                          : data.trained
+                            ? "✓ Trained"
+                            : "○ Untrained"
                   }}</span>
                 </div>
                 <strong>{{ data.label }}</strong
@@ -531,162 +553,139 @@ function parentAssignment(
       aria-labelledby="states-tab"
       v-show="st.activeTab === 'states'"
     >
-      <section class="inspector panel" aria-label="Variable settings">
-        <div class="panel-heading">
-          <h2>Variable settings</h2>
-        </div>
-        <label class="field"
-          >Selected variable<select
-            :value="st.selected"
-            :disabled="st.busy"
-            @change="inspect(($event.target as HTMLSelectElement).value)"
+      <section class="states-training-bar" aria-label="Training">
+        <div class="result-actions">
+          <button
+            class="primary"
+            @click="st.train(method, alpha)"
+            :disabled="st.busy || !canTrain"
           >
-            <option value="">Select a variable</option>
-            <option v-for="v in st.project.variables" :value="v.id" :key="v.id">
-              {{ v.label }}
-            </option>
-          </select></label
-        >
-        <template v-if="selected"
-          ><label class="field"
-            >Display name<input
-              v-model="selected.label"
-              @change="st.touch('display')"
-              maxlength="200"
-          /></label>
-          <template v-if="!selected.columnId">
-            <p class="muted">
-              Manual variables use a uniform probability for each state.
-            </p>
-            <label class="field"
-              >States (one per line)
-              <textarea v-model="manualStates" rows="5"></textarea>
-            </label>
-            <button
-              :disabled="st.busy"
-              @click="st.setManualStates(selected.id, manualStates)"
+            Train model
+          </button>
+          <button
+            type="button"
+            :disabled="st.busy"
+            @click="openTrainingSettings"
+          >
+            Advanced training settings
+          </button>
+        </div>
+        <div class="training-status">
+          <strong v-if="st.project.variables.length">{{
+            needsTraining ? "Model needs training" : "Model trained"
+          }}</strong>
+          <span v-else>Add variables in Network to train a model.</span>
+          <span v-if="st.project.variables.length">
+            {{
+              method === "dirichlet"
+                ? `Dirichlet · α = ${alpha}`
+                : "Maximum likelihood"
+            }}
+          </span>
+          <span v-if="st.currentTrainingPreview">
+            {{ st.currentTrainingPreview.retained }} rows retained ·
+            {{ st.currentTrainingPreview.dropped }} excluded
+            <template v-if="st.unmappedVariables.length"
+              >for mapped nodes</template
             >
-              Apply states
-            </button>
-          </template>
-          <template v-else>
-            <div class="tiny muted">
-              Source:
-              {{
-                st.project.dataset?.headers[Number(selected.columnId.slice(1))]
-              }}
-            </div>
-            <label class="field"
-              >Representation<select v-model="representation">
-                <option value="categorical">Categorical</option>
-                <option value="finiteNumeric">Finite numeric states</option>
-                <option value="discretised">Discretised numeric</option>
-              </select></label
-            >
-            <template v-if="representation === 'discretised'"
-              ><label class="field"
-                >Binning method<select v-model="binMethod">
-                  <option value="equalWidth">Equal width</option>
-                  <option value="quantile">Quantile</option>
-                  <option value="manual">Manual thresholds</option>
-                </select></label
-              ><label v-if="binMethod !== 'manual'" class="field"
-                >Requested bins<input
-                  type="number"
-                  min="2"
-                  max="64"
-                  v-model.number="bins" /></label
-              ><label v-else class="field"
-                >Thresholds (comma-separated)<input
-                  v-model="manual"
-                  placeholder="10, 20, 30"
-              /></label>
-              <label class="field"
-                >Lower bin bound
-                <select v-model="lowerBound">
-                  <option value="observed">Observed minimum</option>
-                  <option value="zero">Zero</option>
-                  <option value="custom">Custom</option>
-                  <option value="unbounded">Unbounded</option>
-                </select>
-              </label>
-              <label v-if="lowerBound === 'custom'" class="field"
-                >Custom lower bound
-                <input v-model.number="customMin" type="number" step="any" />
-              </label>
-              <label class="field"
-                >Upper bin bound
-                <select v-model="upperBound">
-                  <option value="observed">Observed maximum</option>
-                  <option value="custom">Custom</option>
-                  <option value="unbounded">Unbounded</option>
-                </select>
-              </label>
-              <label v-if="upperBound === 'custom'" class="field"
-                >Custom upper bound
-                <input v-model.number="customMax" type="number" step="any" />
-              </label>
+            <template v-if="st.currentTrainingPreview.outOfRange">
+              ({{ st.currentTrainingPreview.outOfRange }} outside bin bounds)
             </template>
-            <button
-              class="wide"
-              @click="configure"
-              :disabled="st.busy || !st.dataset"
-            >
-              Apply variable settings
+          </span>
+          <button
+            v-if="
+              !st.currentTrainingPreview &&
+              st.dataset &&
+              st.project.variables.some((v) => v.columnId)
+            "
+            type="button"
+            :disabled="st.busy"
+            @click="st.previewTraining()"
+          >
+            Review training data
+          </button>
+          <span v-if="st.currentTrainingPreview?.retained === 0"
+            >No compatible rows remain. Update the variable settings or replace
+            the CSV.</span
+          >
+          <span v-if="st.cycles.length"
+            >Resolve the cycle in Network before training.</span
+          >
+          <span v-if="st.unmappedVariables.length">
+            Unmapped: {{ st.unmappedVariables.map((v) => v.label).join(", ") }}.
+            <button type="button" @click="st.activeTab = 'data'">
+              Map sources in Data
             </button>
-            <label v-if="selected.binning" class="field"
-              >Decimal places<input
-                type="number"
-                min="0"
-                max="12"
-                step="1"
-                :value="selected.displayDecimals"
-                @change="
-                  (e) => {
-                    st.setPrecision(
-                      selected!.id,
-                      Number((e.target as HTMLInputElement).value),
-                    );
-                    (e.target as HTMLInputElement).value = String(
-                      selected!.displayDecimals,
-                    );
-                  }
-                "
-            /></label>
-            <p
-              v-if="precisionWarning(selected)"
-              class="precision-warning"
-              role="status"
-            >
-              Rounded boundaries look identical. Increase decimal places; exact
-              thresholds are unchanged.
-            </p>
-            <details v-if="selected.binning">
-              <summary>Exact thresholds</summary>
-              <code>{{ selected.binning.cuts.join(", ") }}</code>
-            </details>
-            <label class="field"
-              >Parameter mode<select
-                :value="selected.parameterMode"
-                @change="
-                  st.setParameterMode(
-                    selected!.id,
-                    ($event.target as HTMLSelectElement).value as
-                      'learned' | 'uniform',
-                  )
-                "
+          </span>
+          <span
+            v-else-if="
+              st.project.variables.some((v) => v.columnId) && !st.dataset
+            "
+          >
+            Reattach the matching CSV in Data to train.
+          </span>
+        </div>
+      </section>
+      <section
+        v-if="st.currentTrainingPreview?.incompatibleRows"
+        class="training-data-review"
+        aria-labelledby="training-review-heading"
+      >
+        <h2 id="training-review-heading">Review incompatible data</h2>
+        <p>
+          {{ st.currentTrainingPreview.incompatibleRows }} rows contain values
+          that do not fit the saved states. Update the affected variable
+          settings or exclude these rows.
+        </p>
+        <ul>
+          <li
+            v-for="issue in st.currentTrainingPreview.incompatible"
+            :key="issue.variableId"
+          >
+            <button @click="inspect(issue.variableId)">
+              {{
+                st.project.variables.find((v) => v.id === issue.variableId)
+                  ?.label
+              }}
+            </button>
+            · {{ issue.count }} observations · {{ issue.examples.join(", ") }}
+          </li>
+        </ul>
+        <p v-if="st.reviewIsCurrent" role="status">
+          Training will exclude these rows.
+        </p>
+        <button
+          v-else
+          :disabled="
+            st.busy ||
+            !!st.unmappedVariables.length ||
+            !st.currentTrainingPreview.retained
+          "
+          @click="st.acknowledgeTrainingReview()"
+        >
+          Exclude these rows for training
+        </button>
+      </section>
+      <div class="states-columns">
+        <section class="panel effective-states" aria-label="Effective states">
+          <h2>Effective states</h2>
+          <template v-if="selected">
+            <p class="tiny muted">{{ selected.label }}</p>
+            <template v-if="!selected.columnId && !selected.unmappedColumn">
+              <p class="muted">
+                Manual variables use a uniform probability for each state.
+              </p>
+              <label class="field"
+                >States (one per line)
+                <textarea v-model="manualStates" rows="5"></textarea>
+              </label>
+              <button
+                :disabled="st.busy"
+                @click="st.setManualStates(selected.id, manualStates)"
               >
-                <option value="learned">Learn from data</option>
-                <option value="uniform">Force uniform CPT</option>
-              </select></label
-            >
-            <p v-if="selected.parameterMode === 'uniform'" class="tiny muted">
-              Training assigns equal probability to every state in every parent
-              configuration. Incoming edges are retained but have no effect on
-              this CPT. This does not rebalance the data or guarantee a uniform
-              posterior after evidence.
-            </p>
-            <p class="tiny muted">{{ cptEstimate }}</p>
+                Apply states
+              </button>
+            </template>
             <div class="section-label">
               {{ selected.states.length }} EFFECTIVE STATES
             </div>
@@ -718,138 +717,298 @@ function parentAssignment(
             >
               Apply state names
             </button>
-            <p v-if="selected.binning" class="tiny muted">
-              Exact cuts enter the upper bin. Finite outer endpoints are
-              included. Values beyond finite endpoints are excluded from
-              training.
-            </p>
           </template>
-          <details v-if="selectedCpt" class="cpt">
-            <summary>Trained CPT · {{ selectedCpt.origin }}</summary>
-            <p class="tiny">
-              {{
-                selectedCpt.origin === "uniform"
-                  ? "Uniform override"
-                  : selectedCpt.origin === "dirichlet"
-                    ? `α per cell: ${selectedCpt.alphaPerCell}`
-                    : "Maximum likelihood"
-              }}
-              · {{ new Date(selectedCpt.trainedAt).toLocaleString() }}
-            </p>
-            <div class="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Parents / count</th>
-                    <th v-for="(s, i) in selected.states" :key="i">
-                      {{ stateLabel(selected, i) }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="(n, row) in selectedCpt.rowCounts.slice(0, 100)"
-                    :key="row"
+          <p v-else class="muted">Select a variable to see its states.</p>
+        </section>
+        <section class="inspector panel" aria-label="Variable settings">
+          <div class="panel-heading"><h2>Variable settings</h2></div>
+          <div class="variable-settings-grid">
+            <label class="field"
+              >Selected variable<select
+                aria-label="Selected variable"
+                :value="st.selected"
+                :disabled="st.busy"
+                @change="inspect(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">Select a variable</option>
+                <option
+                  v-for="v in st.project.variables"
+                  :value="v.id"
+                  :key="v.id"
+                >
+                  {{ v.label }}
+                </option>
+              </select></label
+            >
+            <template v-if="selected">
+              <label class="field"
+                >Display name<input
+                  v-model="selected.label"
+                  @change="st.touch('display')"
+                  maxlength="200"
+              /></label>
+              <template v-if="selected.columnId">
+                <label class="field"
+                  >Representation<select
+                    v-model="representation"
+                    aria-label="Representation"
                   >
-                    <th>
-                      {{ parentAssignment(selectedCpt, row)
-                      }}<small
-                        >n = {{ n
-                        }}{{
-                          n === 0
-                            ? selectedCpt.origin === "uniform"
-                              ? " · uniform override"
-                              : " · prior only"
-                            : ""
-                        }}</small
-                      >
-                    </th>
-                    <td v-for="(_, k) in selected.states" :key="k">
-                      {{
-                        formatDecimal(
-                          selectedCpt.values[row * selected.states.length + k],
-                          st.project.probabilityDecimalPlaces,
-                        )
-                      }}<small
-                        >count
-                        {{
-                          selectedCpt.counts[row * selected.states.length + k]
-                        }}</small
-                      >
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    <option value="categorical">Categorical</option>
+                    <option value="finiteNumeric">Finite numeric states</option>
+                    <option value="discretised">Discretised numeric</option>
+                  </select></label
+                >
+                <label v-if="representation === 'discretised'" class="field">
+                  Number of bins
+                  <input
+                    v-if="binMethod !== 'manual'"
+                    type="number"
+                    min="2"
+                    max="64"
+                    step="1"
+                    v-model.number="bins"
+                  />
+                  <span v-else>{{
+                    selected.binning?.method === "manual"
+                      ? selected.states.length
+                      : "Set thresholds in Advanced"
+                  }}</span>
+                </label>
+              </template>
+            </template>
+          </div>
+          <template v-if="selected?.unmappedColumn">
+            <p class="field-error">
+              Unmapped source: {{ selected.unmappedColumn }}
+            </p>
+            <button type="button" @click="st.activeTab = 'data'">
+              Map sources in Data
+            </button>
+          </template>
+          <template v-else-if="selected?.columnId">
+            <p class="tiny muted">
+              Source:
+              {{
+                st.project.dataset?.headers[Number(selected.columnId.slice(1))]
+              }}
+            </p>
+            <button
+              type="button"
+              @click="configure"
+              :disabled="st.busy || !st.dataset"
+            >
+              Apply settings and refit
+            </button>
+          </template>
+          <details v-if="selected" class="advanced-variable-settings">
+            <summary>Advanced variable settings</summary>
+            <div
+              v-if="selected.columnId || selected.unmappedColumn"
+              class="variable-settings-grid"
+            >
+              <template
+                v-if="selected.columnId && representation === 'discretised'"
+              >
+                <label class="field"
+                  >Binning method<select v-model="binMethod">
+                    <option value="equalWidth">Equal width</option>
+                    <option value="quantile">Quantile</option>
+                    <option value="manual">Manual thresholds</option>
+                  </select></label
+                >
+                <label v-if="binMethod === 'manual'" class="field"
+                  >Thresholds (comma-separated)<input
+                    v-model="manual"
+                    placeholder="10, 20, 30"
+                /></label>
+                <label class="field"
+                  >Lower bin bound
+                  <select v-model="lowerBound">
+                    <option value="observed">Observed minimum</option>
+                    <option value="zero">Zero</option>
+                    <option value="custom">Custom</option>
+                    <option value="unbounded">Unbounded</option>
+                  </select>
+                </label>
+                <label v-if="lowerBound === 'custom'" class="field"
+                  >Custom lower bound
+                  <input v-model.number="customMin" type="number" step="any" />
+                </label>
+                <label class="field"
+                  >Upper bin bound
+                  <select v-model="upperBound">
+                    <option value="observed">Observed maximum</option>
+                    <option value="custom">Custom</option>
+                    <option value="unbounded">Unbounded</option>
+                  </select>
+                </label>
+                <label v-if="upperBound === 'custom'" class="field"
+                  >Custom upper bound
+                  <input v-model.number="customMax" type="number" step="any" />
+                </label>
+              </template>
+              <label v-if="selected.binning" class="field"
+                >Decimal places<input
+                  type="number"
+                  min="0"
+                  max="12"
+                  step="1"
+                  :value="selected.displayDecimals"
+                  @change="
+                    (e) => {
+                      st.setPrecision(
+                        selected!.id,
+                        Number((e.target as HTMLInputElement).value),
+                      );
+                      (e.target as HTMLInputElement).value = String(
+                        selected!.displayDecimals,
+                      );
+                    }
+                  "
+              /></label>
+              <p
+                v-if="precisionWarning(selected)"
+                class="precision-warning"
+                role="status"
+              >
+                Rounded boundaries look identical. Increase decimal places;
+                exact thresholds are unchanged.
+              </p>
+              <details v-if="selected.binning">
+                <summary>Exact thresholds</summary>
+                <code>{{ selected.binning.cuts.join(", ") }}</code>
+              </details>
+              <label class="field"
+                >Parameter mode<select
+                  :value="selected.parameterMode"
+                  @change="
+                    st.setParameterMode(
+                      selected!.id,
+                      ($event.target as HTMLSelectElement).value as
+                        'learned' | 'uniform',
+                    )
+                  "
+                >
+                  <option value="learned">Learn from data</option>
+                  <option value="uniform">Force uniform CPT</option>
+                </select></label
+              >
+              <p v-if="selected.parameterMode === 'uniform'" class="tiny muted">
+                Training assigns equal probability to every state in every
+                parent configuration. Incoming edges are retained but have no
+                effect on this CPT. This does not rebalance the data or
+                guarantee a uniform posterior after evidence.
+              </p>
+              <p class="tiny muted">{{ cptEstimate }}</p>
             </div>
-            <p v-if="selectedCpt.rowCounts.length > 100" class="tiny">
-              Showing first 100 parent assignments. Download the project for the
-              complete CPT.
+            <details v-if="selectedCpt" class="cpt">
+              <summary>Trained CPT · {{ selectedCpt.origin }}</summary>
+              <p class="tiny">
+                {{
+                  selectedCpt.origin === "uniform"
+                    ? "Uniform override"
+                    : selectedCpt.origin === "dirichlet"
+                      ? `α per cell: ${selectedCpt.alphaPerCell}`
+                      : "Maximum likelihood"
+                }}
+                · {{ new Date(selectedCpt.trainedAt).toLocaleString() }}
+              </p>
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Parents / count</th>
+                      <th v-for="(s, i) in selected.states" :key="i">
+                        {{ stateLabel(selected, i) }}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="(n, row) in selectedCpt.rowCounts.slice(0, 100)"
+                      :key="row"
+                    >
+                      <th>
+                        {{ parentAssignment(selectedCpt, row)
+                        }}<small
+                          >n = {{ n
+                          }}{{
+                            n === 0
+                              ? selectedCpt.origin === "uniform"
+                                ? " · uniform override"
+                                : " · prior only"
+                              : ""
+                          }}</small
+                        >
+                      </th>
+                      <td v-for="(_, k) in selected.states" :key="k">
+                        {{
+                          formatDecimal(
+                            selectedCpt.values[
+                              row * selected.states.length + k
+                            ],
+                            st.project.probabilityDecimalPlaces,
+                          )
+                        }}<small
+                          >count
+                          {{
+                            selectedCpt.counts[row * selected.states.length + k]
+                          }}</small
+                        >
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-if="selectedCpt.rowCounts.length > 100" class="tiny">
+                Showing first 100 parent assignments. Download the project for
+                the complete CPT.
+              </p>
+            </details>
+            <p v-else class="tiny muted">
+              CPT not trained for the current variable configuration.
             </p>
           </details>
-          <p v-else class="tiny muted">
-            CPT not trained for the current variable configuration.
-          </p>
-        </template>
-        <p v-else class="muted">
-          Select a variable to edit its states and review its probabilities.
-        </p>
-      </section>
-      <section class="panel training-panel" aria-label="Training">
-        <h2>Training</h2>
-        <p v-if="st.project.variables.length">
-          {{ needsTraining ? "Model needs training" : "Model trained" }}
-        </p>
-        <p v-else>Add variables in Network to train a model.</p>
-        <p v-if="st.trainingPreview?.stamp === st.trainingStamp()">
-          {{ st.trainingPreview.retained }} rows retained ·
-          {{ st.trainingPreview.dropped }} excluded
-          <span v-if="st.trainingPreview.outOfRange"
-            >({{ st.trainingPreview.outOfRange }} outside bin bounds)</span
-          >
-        </p>
-        <p v-if="st.project.variables.some((v) => v.columnId) && !st.dataset">
-          Reattach the matching CSV in Data to train.
-        </p>
-        <p v-if="st.cycles.length">
-          Resolve the cycle in Network before training.
-        </p>
-        <button
-          class="primary"
-          @click="st.train(method, alpha)"
-          :disabled="st.busy || !canTrain"
+        </section>
+      </div>
+      <Teleport to="body">
+        <dialog
+          ref="trainingDialog"
+          aria-label="Advanced training settings"
+          class="workspace-dialog training-dialog"
         >
-          Train model
-        </button>
-        <details class="training-options">
-          <summary>Advanced training settings</summary>
-          <label class="field"
-            >Estimator
-            <select v-model="method">
-              <option value="dirichlet">Symmetric Dirichlet</option>
-              <option value="mle">Maximum likelihood</option>
-            </select>
-          </label>
-          <label v-if="method === 'dirichlet'" class="field"
-            >α per cell
-            <input
-              type="number"
-              min="0.000001"
-              step="0.1"
-              v-model.number="alpha"
-            />
-          </label>
-          <button
-            @click="st.previewTraining()"
-            :disabled="
-              st.busy ||
-              !st.dataset ||
-              !st.project.variables.some((v) => v.columnId)
-            "
-          >
-            Review training data
-          </button>
-        </details>
-      </section>
+          <form @submit.prevent="applyTrainingSettings">
+            <header class="workspace-dialog-heading">
+              <h2>Advanced training settings</h2>
+              <button type="button" @click="trainingDialog?.close()">
+                Cancel
+              </button>
+            </header>
+            <div class="csv-replacement-content">
+              <label class="field"
+                >Estimator
+                <select v-model="draftMethod">
+                  <option value="dirichlet">Symmetric Dirichlet</option>
+                  <option value="mle">Maximum likelihood</option>
+                </select>
+              </label>
+              <label v-if="draftMethod === 'dirichlet'" class="field"
+                >α per cell
+                <input
+                  type="number"
+                  min="0.000001"
+                  step="any"
+                  v-model.number="draftAlpha"
+                  required
+                />
+              </label>
+              <button class="primary" type="submit">
+                Apply training settings
+              </button>
+            </div>
+          </form>
+        </dialog>
+      </Teleport>
     </main>
   </div>
 </template>

@@ -22,6 +22,7 @@ export const variableSchema = z.object({
   id: z.uuid(),
   label: z.string().min(1).max(200),
   columnId: z.string(),
+  unmappedColumn: z.string().min(1).optional(),
   representation: z.enum(["categorical", "finiteNumeric", "discretised"]),
   states: z.array(z.string()).min(2).max(LIMITS.states),
   stateLabels: z
@@ -75,6 +76,7 @@ export const queryGroupSchema = z.object({
   targetIds: z.array(z.string()).max(100),
   evidence: evidenceSchema.optional(),
   savedEvidence: evidenceSchema.optional(),
+  evidenceReview: z.record(z.string(), z.string()).optional(),
 });
 export type QueryGroup = z.infer<typeof queryGroupSchema>;
 export const resultSchema = z.object({
@@ -117,7 +119,12 @@ export const resultSchema = z.object({
   ),
 });
 const projectCoreSchema = z.object({
-  schemaVersion: z.union([z.literal(3), z.literal(4), z.literal(5)]),
+  schemaVersion: z.union([
+    z.literal(3),
+    z.literal(4),
+    z.literal(5),
+    z.literal(6),
+  ]),
   id: z.string(),
   example: z.literal("cantilever").optional(),
   name: z.string().min(1).max(200),
@@ -215,7 +222,7 @@ export const studySchema = z.object({
     .optional(),
 });
 export const projectSchema = projectCoreSchema.extend({
-  schemaVersion: z.literal(5),
+  schemaVersion: z.literal(6),
   probabilityDecimalPlaces: z.number().int().min(0).max(8).optional(),
   heatmapPalette: z
     .enum([
@@ -273,6 +280,9 @@ export const datasetSchema = z.object({
       missing: z.number(),
       unique: z.number(),
       numeric: z.boolean(),
+      suggestedRepresentation: z
+        .enum(["categorical", "discretised"])
+        .optional(),
       values: z.array(z.string()),
     }),
   ),
@@ -280,7 +290,7 @@ export const datasetSchema = z.object({
 export type Dataset = z.infer<typeof datasetSchema>;
 export function emptyProject(): Project {
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     id: crypto.randomUUID(),
     name: "Untitled network",
     variables: [],
@@ -395,9 +405,11 @@ export function validateProject(input: unknown): Project {
     input &&
     typeof input === "object" &&
     "schemaVersion" in input &&
-    (input.schemaVersion === 3 || input.schemaVersion === 4)
+    (input.schemaVersion === 3 ||
+      input.schemaVersion === 4 ||
+      input.schemaVersion === 5)
   )
-    input = { ...input, schemaVersion: 5 };
+    input = { ...input, schemaVersion: 6 };
   if (
     input &&
     typeof input === "object" &&
@@ -419,12 +431,15 @@ export function validateProject(input: unknown): Project {
     throw new Error("Duplicate variable IDs.");
   if (new Set(p.queryGroups.map((g) => g.id)).size !== p.queryGroups.length)
     throw new Error("Duplicate query group IDs.");
-  for (const g of p.queryGroups)
+  for (const g of p.queryGroups) {
     if (
       new Set(g.targetIds).size !== g.targetIds.length ||
       g.targetIds.some((id) => !ids.has(id))
     )
       throw new Error("Invalid query group targets.");
+    if (Object.keys(g.evidenceReview ?? {}).some((id) => !ids.has(id)))
+      throw new Error("Invalid variable in query evidence review.");
+  }
   for (const v of p.variables) {
     if (
       v.stateLabels.length !== v.states.length ||
@@ -468,6 +483,11 @@ export function validateProject(input: unknown): Project {
       throw new Error("Invalid discretisation states.");
     if (v.binning?.cuts.some((x, i, a) => i > 0 && x <= a[i - 1]))
       throw new Error("Bin cuts must increase strictly.");
+    if (v.unmappedColumn !== undefined) {
+      if (v.columnId !== "")
+        throw new Error("An unmapped node cannot have a source column ID.");
+      continue;
+    }
     if (v.columnId === "") {
       if (v.representation !== "categorical" || v.parameterMode !== "uniform")
         throw new Error(
@@ -593,6 +613,11 @@ function validateEvidence(
   }
 }
 export function inferenceReady(p: Project) {
+  if (p.variables.some((v) => v.unmappedColumn))
+    throw new ModelError(
+      "UNMAPPED_SOURCE",
+      "Map missing source columns in Data before training or inference.",
+    );
   if (!p.variables.length)
     throw new ModelError("INVALID_GRAPH", "Add variables first.");
   if (cyclicNodes(p).length)
@@ -704,6 +729,13 @@ export function allowedStates(v: Variable, e: EvidenceValue): number[] {
   return v.states
     .map((_, i) => i)
     .filter((i) => (upper ? i > index : i <= index));
+}
+export function queryEvidenceReady(group?: QueryGroup) {
+  if (Object.keys(group?.evidenceReview ?? {}).length)
+    throw new ModelError(
+      "INVALID_EVIDENCE",
+      "Review changed evidence in Queries before running this query.",
+    );
 }
 export function resolveEvidence(p: Project): Record<string, number | number[]> {
   return Object.fromEntries(

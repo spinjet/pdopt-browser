@@ -16,6 +16,20 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   await expect(
     tutorial.getByRole("heading", { name: "Data", exact: true }),
   ).toBeVisible();
+  async function expectViewportLayout() {
+    const header = page.locator(".topbar");
+    const footer = page.getByRole("contentinfo");
+    await expect(header).toBeInViewport({ ratio: 1 });
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    const bounds = (await tutorial.boundingBox())!;
+    const footerBounds = (await footer.boundingBox())!;
+    expect(bounds.y + bounds.height).toBeCloseTo(footerBounds.y, 0);
+    expect(footerBounds.y + footerBounds.height).toBeCloseTo(
+      page.viewportSize()!.height,
+      0,
+    );
+  }
+  await expectViewportLayout();
   await tutorial
     .getByLabel("Help content")
     .selectOption({ label: "Cantilever tutorial" });
@@ -41,12 +55,44 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   );
   await expect(tutorial).toContainText("512 Latin hypercube samples");
   const steps = tutorial.getByRole("region", { name: "Tutorial steps" });
-  await steps.evaluate((el) => {
-    el.scrollTop = 250;
+  async function expectTutorialToFitWidth() {
+    const { horizontalOverflow, verticalOverflow, horizontalScroll } =
+      await steps.evaluate((el) => ({
+        horizontalOverflow: el.scrollWidth - el.clientWidth,
+        verticalOverflow: el.scrollHeight - el.clientHeight,
+        horizontalScroll: getComputedStyle(el).overflowX,
+      }));
+    expect(horizontalOverflow).toBe(0);
+    expect(verticalOverflow).toBeGreaterThan(0);
+    expect(horizontalScroll).toBe("auto");
+    const panelWidth = (await steps.boundingBox())!.width;
+    expect((await diagram.boundingBox())!.width).toBeLessThan(panelWidth);
+    expect(
+      (await tutorial.getByRole("table").boundingBox())!.width,
+    ).toBeLessThan(panelWidth);
+  }
+  await expectTutorialToFitWidth();
+  const wideContentScroll = await steps.evaluate((el) => {
+    const wideContent = document.createElement("div");
+    wideContent.style.width = "800px";
+    wideContent.textContent = "Wide tutorial content";
+    el.querySelector("article")!.append(wideContent);
+    el.scrollLeft = 100;
+    const position = el.scrollLeft;
+    wideContent.remove();
+    el.scrollLeft = 0;
+    return position;
   });
+  expect(wideContentScroll).toBe(100);
+  const lastStep = steps.getByRole("heading", { name: "Sample and optimise" });
+  await lastStep.scrollIntoViewIfNeeded();
+  await expect(lastStep).toBeInViewport();
+  await expect(
+    tutorial.getByRole("button", { name: "Close tutorial" }),
+  ).toBeInViewport();
+  expect(await steps.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await openExploration(page, "Queries");
   await expect(steps).toBeVisible();
-  expect(await steps.evaluate((el) => el.scrollTop)).toBe(250);
   await tutorial
     .getByLabel("Help content")
     .selectOption({ label: "Help for this view" });
@@ -60,22 +106,36 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   await tutorial
     .getByLabel("Help content")
     .selectOption({ label: "Cantilever tutorial" });
-  expect(await steps.evaluate((el) => el.scrollTop)).toBe(250);
   const widthControl = tutorial.getByRole("slider", { name: "Panel width" });
   const originalWidth = (await tutorial.boundingBox())!.width;
   await widthControl.press("ArrowRight");
   expect((await tutorial.boundingBox())!.width).toBeGreaterThan(originalWidth);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 500 });
   await expect(widthControl).toBeHidden();
+  await expectViewportLayout();
+  await expect(
+    page.getByRole("tabpanel", { name: "Data", exact: true }),
+  ).toBeHidden();
+  expect((await steps.boundingBox())!.height).toBeGreaterThan(100);
+  await expectTutorialToFitWidth();
   await tutorial.getByRole("button", { name: "Close tutorial" }).click();
   await page
     .getByRole("button", { name: "Help/Tutorial", exact: true })
     .click();
   await expect(steps).toBeVisible();
+  await expect(
+    tutorial.getByRole("heading", { name: "Help", exact: true }),
+  ).toBeInViewport();
+  await lastStep.scrollIntoViewIfNeeded();
+  await expect(lastStep).toBeInViewport();
+  await expect(
+    tutorial.getByRole("button", { name: "Close tutorial" }),
+  ).toBeInViewport();
   expect(await steps.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.setViewportSize({ width: 1280, height: 720 });
   await tutorial.getByRole("button", { name: "Close tutorial" }).click();
   await expect(tutorial).not.toBeVisible();
+  await expect(page.getByRole("contentinfo")).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "About", exact: true }).click();
   const about = page.getByRole("dialog", { name: "About PDOPT", exact: true });
   await expect(
@@ -543,17 +603,27 @@ test("groups exploration views and remembers the selected view", async ({
   await page.getByRole("button", { name: "New", exact: true }).click();
   await exploration.click();
   await expect(network).toHaveAttribute("aria-selected", "true");
-  await page.setViewportSize({ width: 1864, height: 1074 });
   const editor = page.getByRole("region", { name: "Network editor" });
-  const footer = page.locator("footer");
-  await expect
-    .poll(async () => {
-      const canvas = (await editor.boundingBox())!;
-      return Math.round(
-        canvas.y + canvas.height - (await footer.boundingBox())!.y,
-      );
-    })
-    .toBe(0);
+  const footer = page.getByRole("contentinfo");
+  for (const [width, height] of [
+    [1280, 720],
+    [1864, 1074],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(async () => {
+        const canvas = (await editor.boundingBox())!;
+        const footerBounds = (await footer.boundingBox())!;
+        return [
+          canvas.y + canvas.height,
+          footerBounds.y + footerBounds.height,
+        ].map(Math.round);
+      })
+      .toEqual([
+        height - Math.round((await footer.boundingBox())!.height),
+        height,
+      ]);
+  }
   await page
     .getByRole("button", { name: "Help/Tutorial", exact: true })
     .click();

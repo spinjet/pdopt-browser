@@ -49,6 +49,11 @@ test("branding, state aliases, uniform CPT training and presentation-only edits"
     .fill("Failed");
   await page.getByRole("button", { name: "Apply state names" }).click();
   await page
+    .getByRole("region", { name: "Variable settings" })
+    .locator("summary")
+    .filter({ hasText: /^Advanced variable settings$/ })
+    .click();
+  await page
     .getByRole("combobox", { name: "Parameter mode", exact: true })
     .selectOption("uniform");
   await openExploration(page, "Queries");
@@ -102,7 +107,7 @@ test("branding, state aliases, uniform CPT training and presentation-only edits"
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   const file = await download;
   const saved = JSON.parse(await readFile((await file.path())!, "utf8"));
-  expect(saved.schemaVersion).toBe(5);
+  expect(saved.schemaVersion).toBe(6);
   const v = saved.variables.find((v: any) => v.label === "Failure");
   expect(v.states).toEqual(["No", "Yes"]);
   expect(v.stateLabels).toEqual(["Working", "Failed"]);
@@ -275,7 +280,7 @@ test("v1 projects migrate to query views without changing saved CPTs", async ({
   const saved = JSON.parse(
     await readFile((await savedDownload.path())!, "utf8"),
   );
-  expect(saved.schemaVersion).toBe(5);
+  expect(saved.schemaVersion).toBe(6);
   expect(saved.cpts.map((c: any) => c.values)).toEqual(values);
   expect(saved.queryGroups).toHaveLength(3);
   expect(
