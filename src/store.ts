@@ -14,6 +14,7 @@ import {
   resultSchema,
   inferenceReady,
   resolveEvidence,
+  queryEvidenceReady,
   type Project,
   type QueryGroup,
   type Dataset,
@@ -22,6 +23,15 @@ import {
   type EvidenceValue,
   type BinBounds,
 } from "./domain";
+import {
+  DEFAULT_BINS,
+  describeDataset,
+  mapSourceVariables,
+  trainingCoverageSchema,
+  type ColumnMapping,
+  type TrainingCoverage,
+} from "./dataset-replacement";
+import { refitQueryEvidence } from "./evidence-refit";
 export const useProject = defineStore("project", () => {
   const project = ref<Project>(emptyProject()),
     dataset = ref<Dataset>(),
@@ -87,6 +97,7 @@ export const useProject = defineStore("project", () => {
     JSON.stringify([
       g.targetIds,
       Object.entries(g.evidence ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+      ...(Object.keys(g.evidenceReview ?? {}).length ? [g.evidenceReview] : []),
     ]);
   const selectedResult = computed(() => cache.get(activeGroupId.value));
   const results = computed(() => selectedResult.value?.result);
@@ -134,17 +145,31 @@ export const useProject = defineStore("project", () => {
         status.state = "cancelled";
     batchRunning.value = false;
   }
-  const trainingPreview = ref<{
-    retained: number;
-    dropped: number;
-    outOfRange: number;
-    counts: number[][];
-    stamp: string;
-  }>();
+  const trainingPreview = ref<TrainingCoverage & { stamp: string }>();
+  const reviewedTrainingStamp = ref("");
+  const unmappedVariables = computed(() =>
+    project.value.variables.filter((v) => v.unmappedColumn),
+  );
   const client = new ComputeClient();
   const stamp = () => JSON.stringify(revisions.value);
   const trainingStamp = () =>
-    `${revisions.value.model}/${revisions.value.data}`;
+    `${project.value.id}/${dataset.value?.hash ?? ""}/${revisions.value.model}/${revisions.value.data}`;
+  const reviewIsCurrent = computed(
+    () => reviewedTrainingStamp.value === trainingStamp(),
+  );
+  const currentTrainingPreview = computed(() =>
+    trainingPreview.value?.stamp === trainingStamp()
+      ? trainingPreview.value
+      : undefined,
+  );
+  function acknowledgeTrainingReview() {
+    if (
+      !unmappedVariables.value.length &&
+      currentTrainingPreview.value?.retained &&
+      currentTrainingPreview.value.incompatibleRows
+    )
+      reviewedTrainingStamp.value = trainingStamp();
+  }
   const current = computed(
     () =>
       !!selectedResult.value &&
@@ -188,12 +213,18 @@ export const useProject = defineStore("project", () => {
     const { study: _study, ...model } = project.value;
     return { project: model, dataset: dataset.value, options };
   }
-  async function importCsv(csv: string, name: string, delimiter = "") {
-    const d = await job(
-      "import",
-      { csv, name, delimiter, tokens: project.value.missingTokens },
-      (x) => datasetSchema.parse(x),
+  function parseDataset(
+    csv: string,
+    name: string,
+    delimiter: string,
+    tokens = project.value.missingTokens,
+  ) {
+    return job("import", { csv, name, delimiter, tokens }, (x) =>
+      datasetSchema.parse(x),
     );
+  }
+  async function importCsv(csv: string, name: string, delimiter = "") {
+    const d = await parseDataset(csv, name, delimiter);
     if (!d) return;
     if (
       (project.value.dataset || project.value.variables.length) &&
@@ -205,21 +236,93 @@ export const useProject = defineStore("project", () => {
     const p = emptyProject();
     p.name = name.replace(/\.csv$/i, "");
     p.missingTokens = [...project.value.missingTokens];
-    p.dataset = {
-      name: d.name,
-      hash: d.hash,
-      rowCount: d.rows.length,
-      headers: d.headers,
-      delimiter: d.delimiter,
-    };
+    p.dataset = describeDataset(d);
     project.value = p;
     dataset.value = d;
     embedDataset.value = true;
+    reviewedTrainingStamp.value = "";
     trainingPreview.value = undefined;
     selected.value = "";
     resetQueries();
     touch("data");
     return true;
+  }
+  function replacementStamp() {
+    return `${project.value.id}/${stamp()}`;
+  }
+  async function previewReplacement(
+    next: Dataset,
+    mapping: ColumnMapping,
+    base: string,
+  ) {
+    if (replacementStamp() !== base) {
+      error.value = "The project changed. Choose the replacement CSV again.";
+      return;
+    }
+    return job(
+      "replacement-preview",
+      { project: copyModel(project.value), dataset: next, mapping },
+      (x) => trainingCoverageSchema.parse(x),
+    );
+  }
+  function applyReplacement(
+    next: Dataset,
+    mapping: ColumnMapping,
+    base: string,
+  ) {
+    if (busy.value || replacementStamp() !== base) {
+      error.value = "The project changed. Choose the replacement CSV again.";
+      return false;
+    }
+    try {
+      const variables = mapSourceVariables(project.value, next, mapping);
+      const unchanged =
+        next.hash === project.value.dataset?.hash &&
+        next.delimiter === project.value.dataset.delimiter &&
+        variables.every(
+          (v, i) =>
+            v.columnId === project.value.variables[i].columnId &&
+            v.unmappedColumn === project.value.variables[i].unmappedColumn,
+        );
+      if (!unchanged) {
+        cancelQueries();
+        const { example: _, ...existing } = project.value;
+        project.value = {
+          ...existing,
+          variables,
+          dataset: describeDataset(next),
+          cpts: [],
+        };
+        trainingPreview.value = undefined;
+        reviewedTrainingStamp.value = "";
+        touch("data");
+      }
+      dataset.value = next;
+      error.value = "";
+      notice.value = unchanged
+        ? "Matching dataset attached."
+        : "CSV replaced. Network retained. Retrain before running queries.";
+      return true;
+    } catch (e) {
+      error.value = (e as Error).message;
+      return false;
+    }
+  }
+  async function setMissingTokens(tokens: string[]) {
+    if (busy.value) return;
+    const existing = dataset.value;
+    if (existing) {
+      const refreshed = await parseDataset(
+        existing.csv,
+        existing.name,
+        existing.delimiter,
+        tokens,
+      );
+      if (!refreshed) return;
+      dataset.value = refreshed;
+    }
+    project.value.missingTokens = tokens;
+    touch("data");
   }
   async function previewDataColumn(
     column: import("./data-columns").ColumnRequest,
@@ -297,9 +400,9 @@ export const useProject = defineStore("project", () => {
   }
   async function configure(
     columnId: string,
-    representation: "categorical" | "finiteNumeric" | "discretised",
+    representation?: "categorical" | "finiteNumeric" | "discretised",
     method: "manual" | "equalWidth" | "quantile" = "equalWidth",
-    bins = 3,
+    bins = DEFAULT_BINS,
     manual: number[] = [],
     bounds?: BinBounds,
   ) {
@@ -313,7 +416,18 @@ export const useProject = defineStore("project", () => {
     const selectedAtStart = selected.value;
     const preview = await job(
       "configure",
-      payload({ columnId, representation, method, bins, manual, bounds }),
+      payload({
+        columnId,
+        representation:
+          representation ??
+          dataset.value?.profiles[Number(columnId.slice(1))]
+            ?.suggestedRepresentation ??
+          "categorical",
+        method,
+        bins,
+        manual,
+        bounds,
+      }),
       (x) =>
         z.object({ variable: variableSchema, excluded: z.number() }).parse(x),
     );
@@ -331,24 +445,16 @@ export const useProject = defineStore("project", () => {
       const previousVariable = project.value.variables[old];
       v.label = previousVariable.label;
       v.position = previousVariable.position;
-      if (
+      const encodingChanged =
         v.representation !== previousVariable.representation ||
-        JSON.stringify(v.states) !== JSON.stringify(previousVariable.states)
-      )
-        clearQueryEvidenceFor(v.id, v.representation !== "categorical");
-      if (
-        JSON.stringify(v.binning?.bounds) !==
-        JSON.stringify(previousVariable.binning?.bounds)
-      )
+        JSON.stringify(v.states) !== JSON.stringify(previousVariable.states) ||
+        JSON.stringify(v.binning) !== JSON.stringify(previousVariable.binning);
+      if (encodingChanged) {
+        refitQueryEvidence(project.value, previousVariable, v);
+        // The complete-case mask may change every trained probability table.
         project.value.cpts = [];
+      }
       project.value.variables[old] = v;
-      const previous = project.value.evidence[v.id];
-      if (
-        v.representation === "categorical" ||
-        typeof previous !== "object" ||
-        previous.kind !== "threshold"
-      )
-        delete project.value.evidence[v.id];
     } else {
       project.value.variables.push(v);
       if (!project.value.queryGroups.length)
@@ -361,6 +467,7 @@ export const useProject = defineStore("project", () => {
     }
     if (selected.value === selectedAtStart) selected.value = v.id;
     touch();
+    return true;
   }
   function addManualNode(name: string) {
     if (project.value.variables.length >= 100) {
@@ -398,7 +505,7 @@ export const useProject = defineStore("project", () => {
   }
   function setManualStates(id: string, input: string) {
     const variable = project.value.variables.find(
-      (v) => v.id === id && !v.columnId,
+      (v) => v.id === id && !v.columnId && !v.unmappedColumn,
     );
     if (!variable) return;
     const states = input
@@ -471,6 +578,7 @@ export const useProject = defineStore("project", () => {
         ? [...source.targetIds]
         : project.value.variables.slice(0, 1).map((v) => v.id),
       evidence: evidenceSchema.parse(source?.evidence ?? {}),
+      evidenceReview: source?.evidenceReview && { ...source.evidenceReview },
     };
     project.value.queryGroups.push(g);
     touch("query");
@@ -531,42 +639,44 @@ export const useProject = defineStore("project", () => {
     project.value.cpts = project.value.cpts.filter((c) => c.variableId !== id);
     delete project.value.evidence[id];
     clearQueryEvidenceFor(id);
-    for (const group of project.value.queryGroups)
+    for (const group of project.value.queryGroups) {
       group.targetIds = group.targetIds.filter((x) => x !== id);
+      if (group.evidenceReview) delete group.evidenceReview[id];
+    }
     selected.value = "";
     touch();
   }
   async function previewTraining() {
     const p = await job("preview", payload(), (x) =>
-      z
-        .object({
-          retained: z.number(),
-          dropped: z.number(),
-          outOfRange: z.number(),
-          counts: z.array(z.array(z.number())),
-        })
-        .parse(x),
+      trainingCoverageSchema.parse(x),
     );
     if (p) trainingPreview.value = { ...p, stamp: trainingStamp() };
   }
   async function train(method: "mle" | "dirichlet", alpha: number) {
     const previousPreview = trainingPreview.value?.stamp === trainingStamp();
-    const r = await job("train", payload({ method, alpha }), (x) => {
-      const result = z
-        .object({
-          cpts: z.array(cptSchema),
-          retained: z.number().int().nonnegative(),
-          dropped: z.number().int().nonnegative(),
-        })
-        .parse(x);
-      validateProject({ ...project.value, cpts: result.cpts });
-      return result;
-    });
+    const r = await job(
+      "train",
+      payload({ method, alpha, excludeIncompatible: reviewIsCurrent.value }),
+      (x) => {
+        const result = z
+          .object({
+            cpts: z.array(cptSchema),
+            retained: z.number().int().nonnegative(),
+            dropped: z.number().int().nonnegative(),
+          })
+          .parse(x);
+        validateProject({ ...project.value, cpts: result.cpts });
+        return result;
+      },
+    );
     if (!r) return;
     project.value.cpts = r.cpts;
     touch("model");
-    if (previousPreview && trainingPreview.value)
+    if (previousPreview && trainingPreview.value) {
       trainingPreview.value.stamp = trainingStamp();
+      if (trainingPreview.value.incompatibleRows)
+        reviewedTrainingStamp.value = trainingStamp();
+    }
     notice.value = `Trained ${r.cpts.length} CPTs from ${r.retained} rows; ${r.dropped} excluded.`;
   }
   function parseResult(snapshot: Project, x: unknown) {
@@ -622,6 +732,7 @@ export const useProject = defineStore("project", () => {
           queryStatuses.value[group.id] = { state: "running" };
           try {
             inferenceReady(snapshot);
+            queryEvidenceReady(group);
             resolveEvidence(snapshot);
             const raw = await client.request("infer", {
               project: snapshot,
@@ -726,6 +837,7 @@ export const useProject = defineStore("project", () => {
       dataset.value = d;
       resetQueries();
       activeGroupId.value = p.queryGroups[0]?.id ?? "";
+      reviewedTrainingStamp.value = "";
       trainingPreview.value = undefined;
       selected.value = "";
       revisions.value = { model: 0, data: 0, query: 0 };
@@ -807,6 +919,7 @@ export const useProject = defineStore("project", () => {
     project.value = emptyProject();
     embedDataset.value = true;
     dataset.value = undefined;
+    reviewedTrainingStamp.value = "";
     resetQueries();
     selected.value = "";
     trainingPreview.value = undefined;
@@ -842,11 +955,13 @@ export const useProject = defineStore("project", () => {
     const evidence = group.evidence ?? (group.evidence = {});
     if (value === undefined) delete evidence[id];
     else evidence[id] = value;
+    if (group.evidenceReview) delete group.evidenceReview[id];
     touch("query");
   }
   function clearEvidence() {
     if (!activeQuery.value) return;
     activeQuery.value.evidence = {};
+    delete activeQuery.value.evidenceReview;
     touch("query");
   }
   function clearQueryEvidenceFor(id: string, keepThresholds = false) {
@@ -1014,6 +1129,15 @@ export const useProject = defineStore("project", () => {
     current,
     cycles,
     trainingPreview,
+    currentTrainingPreview,
+    reviewIsCurrent,
+    acknowledgeTrainingReview,
+    unmappedVariables,
+    parseDataset,
+    replacementStamp,
+    previewReplacement,
+    applyReplacement,
+    setMissingTokens,
     stamp,
     trainingStamp,
     touch,

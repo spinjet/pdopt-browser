@@ -2066,3 +2066,88 @@ footer {
 .study-actions button + button {
   margin-inline-start: 0.4rem;
 }
+
+.csv-replacement {
+  width: min(52rem, calc(100% - 2rem));
+  overflow: auto;
+}
+.training-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  overflow: auto;
+}
+.csv-replacement-content {
+  padding: 16px 20px;
+}
+.states-workspace {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+}
+.states-training-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  background: #f8fafb;
+  border-bottom: 1px solid #dce3e7;
+  padding: 10px 20px;
+}
+.training-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 0.875rem;
+}
+.states-columns {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.3fr);
+  align-items: start;
+  gap: 20px;
+  padding: 0 20px 20px;
+}
+.states-columns h2,
+.training-data-review h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}
+.variable-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: start;
+  gap: 0 12px;
+}
+.variable-settings-grid .field select {
+  width: 100%;
+  min-width: 0;
+}
+.advanced-variable-settings {
+  margin-top: 1rem;
+}
+.advanced-variable-settings .variable-settings-grid {
+  margin-top: 0.75rem;
+}
+.training-data-review {
+  margin: 0 20px;
+  padding: 14px;
+  border: 1px solid #e1c68f;
+  border-radius: 6px;
+  background: #fffaf0;
+}
+.evidence-review {
+  padding: 8px 12px;
+  border-inline-start: 3px solid #e1c68f;
+}
+@media (max-width: 760px) {
+  .states-columns {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 12px;
+  }
+  .states-training-bar {
+    padding-inline: 12px;
+  }
+  .training-data-review {
+    margin-inline: 12px;
+  }
+}

@@ -52,15 +52,23 @@ export async function parseCsv(
       "DATA_PARSE_ERROR",
       "Every row must have the same number of fields as the header.",
     );
+  const missingTokens = new Set(tokens);
   const profiles = headers.map((_, i) => {
-    const values = rows.map((r) => r[i]).filter((v) => !tokens.includes(v));
+    const values = rows.map((r) => r[i]).filter((v) => !missingTokens.has(v));
     const unique = [...new Set(values)].sort();
+    const numeric =
+      unique.length > 0 &&
+      unique.every((v) => v.trim() !== "" && Number.isFinite(Number(v)));
     return {
       missing: rows.length - values.length,
       unique: unique.length,
-      numeric:
-        values.length > 0 &&
-        values.every((v) => v.trim() !== "" && Number.isFinite(Number(v))),
+      numeric,
+      suggestedRepresentation:
+        numeric &&
+        (unique.some((v) => !Number.isInteger(Number(v))) ||
+          new Set(unique.map(Number)).size >= 5)
+          ? ("discretised" as const)
+          : ("categorical" as const),
       values: unique.slice(0, 65),
     };
   });
@@ -122,6 +130,11 @@ export function cutsFor(
     );
   return cuts;
 }
+function binIndex(cuts: number[], value: number) {
+  let index = 0;
+  while (index < cuts.length && value >= cuts[index]) index++;
+  return index;
+}
 export function encode(v: Variable, raw: string): number {
   if (v.representation === "discretised") {
     if (!raw.trim() || !Number.isFinite(Number(raw)))
@@ -131,7 +144,7 @@ export function encode(v: Variable, raw: string): number {
       throw new Error(
         `Numeric value is outside the bin bounds for ${v.label}: ${raw}`,
       );
-    return v.binning!.cuts.filter((c) => n >= c).length;
+    return binIndex(v.binning!.cuts, n);
   }
   const value =
     v.representation === "finiteNumeric" ? String(Number(raw)) : raw;
@@ -278,45 +291,122 @@ export function configureVariable(
   );
   return v;
 }
-export function prepareRows(dataset: Dataset, p: Project) {
-  const indices = p.variables.map((v) =>
-    v.columnId ? Number(v.columnId.slice(1)) : -1,
-  );
+export function scanTrainingRows(
+  dataset: Dataset,
+  p: Project,
+  collectEncoded = false,
+) {
   const missing = new Set(p.missingTokens);
-  let outOfRange = 0;
-  const retained = dataset.rows.filter((row) => {
-    const outside = indices.some(
-      (i, j) =>
-        i >= 0 &&
-        !missing.has(row[i]) &&
-        outsideBinBounds(p.variables[j], Number(row[i])),
-    );
+  const columns = p.variables.map((variable) => ({
+    variable,
+    index: variable.columnId ? Number(variable.columnId.slice(1)) : -1,
+    states: new Map(variable.states.map((state, i) => [state, i])),
+  }));
+  const counts = p.variables.map((v) => v.states.map(() => 0));
+  const incompatible = new Map<
+    string,
+    { variableId: string; count: number; examples: string[] }
+  >();
+  const encoded: number[][] = [];
+  let retained = 0,
+    outOfRange = 0,
+    incompatibleRows = 0;
+  for (const row of dataset.rows) {
+    let incomplete = false,
+      outside = false,
+      unknown = false;
+    const states = columns.map(({ variable: v, index, states }) => {
+      if (index < 0) return -1;
+      const raw = row[index];
+      if (raw === undefined || missing.has(raw)) {
+        incomplete = true;
+        return -1;
+      }
+      const value =
+        v.representation !== "categorical" && raw.trim() ? Number(raw) : NaN;
+      const validNumber = Number.isFinite(value);
+      if (v.representation === "discretised" && validNumber) {
+        if (outsideBinBounds(v, value)) {
+          outside = true;
+          return -1;
+        }
+        return binIndex(v.binning!.cuts, value);
+      }
+      const state =
+        v.representation === "categorical"
+          ? states.get(raw)
+          : v.representation === "finiteNumeric" && validNumber
+            ? states.get(String(value))
+            : undefined;
+      if (state !== undefined) return state;
+      unknown = true;
+      let issue = incompatible.get(v.id);
+      if (!issue) {
+        issue = { variableId: v.id, count: 0, examples: [] };
+        incompatible.set(v.id, issue);
+      }
+      issue.count++;
+      const example = raw.length > 80 ? raw.slice(0, 80) + "…" : raw;
+      if (issue.examples.length < 5 && !issue.examples.includes(example))
+        issue.examples.push(example);
+      return -1;
+    });
     if (outside) outOfRange++;
-    return !outside && indices.every((i) => i < 0 || !missing.has(row[i]));
-  });
-  if (!retained.length)
+    if (unknown) incompatibleRows++;
+    if (incomplete || outside || unknown) continue;
+    retained++;
+    if (collectEncoded) encoded.push(states);
+    states.forEach((state, i) => {
+      if (state >= 0) counts[i][state]++;
+    });
+  }
+  return {
+    encoded,
+    counts,
+    retained,
+    dropped: dataset.rows.length - retained,
+    outOfRange,
+    incompatibleRows,
+    incompatible: [...incompatible.values()],
+  };
+}
+
+export function prepareRows(
+  dataset: Dataset,
+  p: Project,
+  excludeIncompatible = false,
+) {
+  if (p.variables.some((v) => v.unmappedColumn))
+    throw new ModelError(
+      "UNMAPPED_SOURCE",
+      "Map missing source columns in Data before training.",
+    );
+  const result = scanTrainingRows(dataset, p, true);
+  if (result.incompatibleRows && !excludeIncompatible)
+    throw new ModelError(
+      "REVIEW_REQUIRED",
+      "Review incompatible data in States & training before training.",
+    );
+  if (!result.retained)
     throw new ModelError(
       "EMPTY_DATASET",
       "No complete records remain for the selected model variables.",
     );
-  return {
-    encoded: retained.map((row) =>
-      p.variables.map((v, i) =>
-        indices[i] < 0 ? -1 : encode(v, row[indices[i]]),
-      ),
-    ),
-    retained: retained.length,
-    dropped: dataset.rows.length - retained.length,
-    outOfRange,
-  };
+  return result;
 }
 export function train(
   dataset: Dataset | undefined,
   p: Project,
   method: "mle" | "dirichlet",
   alpha: number,
+  excludeIncompatible = false,
 ) {
   if (!p.variables.length) throw new Error("Add variables first.");
+  if (p.variables.some((v) => v.unmappedColumn))
+    throw new ModelError(
+      "UNMAPPED_SOURCE",
+      "Map missing source columns in Data before training.",
+    );
   if (cyclicNodes(p).length)
     throw new ModelError(
       "INVALID_GRAPH",
@@ -330,7 +420,7 @@ export function train(
   if (!dataset && p.variables.some((v) => v.columnId))
     throw new Error("Reattach the matching CSV before training.");
   const prepared = dataset
-      ? prepareRows(dataset, p)
+      ? prepareRows(dataset, p, excludeIncompatible)
       : { encoded: [], retained: 0, dropped: 0 },
     a = method === "mle" ? 0 : alpha;
   const cpts: Cpt[] = p.variables.map((v, vi) => {

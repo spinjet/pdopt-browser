@@ -50,7 +50,7 @@ The regular compute worker handles CSV parsing, column generation, configuration
 
 ## File format
 
-Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 5. The [Zod schemas](../src/domain.ts) are the authoritative field reference.
+Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 6. The [Zod schemas](../src/domain.ts) are the authoritative field reference.
 
 | Field                                        | Meaning                                                                                                                                         |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,6 +63,6 @@ Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 5. The
 | `study`                                      | Frozen query snapshot, posterior grid, coverage, explicit constraint definitions, node roles and estimators, and holdout settings               |
 | `probabilityDecimalPlaces`, `heatmapPalette` | Optional presentation settings. Defaults are 3 decimal places and Blues                                                                         |
 
-Column IDs use zero-based source positions prefixed with `c`. Manual nodes have an empty column ID. State assignments are zero-based indices into the variable’s state list. Numeric bin bounds are stored alongside fitted ranges, cuts, and boundary choices. In legacy projects an absent bounds object represents open-ended outer bins. Versions 1 and 2 first pass through the legacy converters, then migrate to version 5. Versions 3 and 4 upgrade directly, preserving trained CPTs and state indices. Studies migrate single-node limits to explicit definitions. Older app versions reject version 5 saves.
+Column IDs use zero-based source positions prefixed with `c`. Manual nodes have an empty column ID. An unmapped source-backed node also has an empty column ID and carries its previous header in `unmappedColumn`. Pending query evidence updates are recorded by variable ID in `evidenceReview`. State assignments are zero-based indices into the variable’s state list. Numeric bin bounds are stored alongside fitted ranges, cuts, and boundary choices. In legacy projects an absent bounds object represents open-ended outer bins. Versions 1 and 2 first pass through the legacy converters, then migrate to version 6. Versions 3, 4 and 5 upgrade directly, preserving trained CPTs and state indices. Studies migrate single-node limits to explicit definitions. Older app versions reject version 6 saves.
 
 The result fingerprint covers missing tokens, numeric encoding, topology, and trained CPTs and their source hashes. The query key covers ordered targets and evidence sorted by variable ID. The result cache checks that key and the model fingerprint before restoring a saved entry. Presentation changes and query names are independent of inference. The CSV may be reattached by matching its hash. The saved CPTs and completed query results support exploration while the CSV is detached. Fitted surrogate forests live in memory.

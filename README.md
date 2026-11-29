@@ -54,7 +54,7 @@ Joint probabilities are computed exactly through conditional inference, not mult
 
 ## Save, reopen and export
 
-**Save project** downloads schema-version-5 JSON. Versions 1–4 migrate automatically, preserving learned probabilities, cuts, evidence and positions, and creating individual query views for their previous targets. Older queries use their saved evidence where available and otherwise inherit the previous shared evidence.
+**Save project** downloads schema-version-6 JSON. Versions 1–5 migrate automatically, preserving learned probabilities, cuts, evidence and positions, and creating individual query views for their previous targets. Older queries use their saved evidence where available and otherwise inherit the previous shared evidence.
 
 The project file includes the current CSV by default, including columns added in Data. To save without the CSV, turn off embedding in **Data settings**. **Locate project CSV** checks the file against the saved dataset hash before attaching it to a project. Saved CPTs remain queryable while the data is detached. Current query results also reopen without the CSV. Use **Save without cached results** to omit them.
 
