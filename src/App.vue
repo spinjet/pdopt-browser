@@ -42,11 +42,8 @@ async function toggleHelp() {
   await nextTick();
   const heading = document.getElementById("help-title");
   heading?.focus({ preventScroll: true });
-  heading?.scrollIntoView({
-    block: window.matchMedia("(max-width: 1099px)").matches
-      ? "start"
-      : "nearest",
-  });
+  if (window.matchMedia("(max-width: 1099px)").matches)
+    document.getElementById("help-panel")?.scrollIntoView({ block: "start" });
 }
 function closeHelp() {
   helpOpen.value = false;

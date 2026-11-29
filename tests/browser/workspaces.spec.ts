@@ -16,6 +16,10 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   await expect(
     tutorial.getByRole("heading", { name: "Data", exact: true }),
   ).toBeVisible();
+  const bounds = (await tutorial.boundingBox())!;
+  const footer = (await page.getByRole("contentinfo").boundingBox())!;
+  expect(bounds.y + bounds.height).toBeCloseTo(footer.y, 0);
+  expect(footer.y + footer.height).toBeCloseTo(page.viewportSize()!.height, 0);
   await tutorial
     .getByLabel("Help content")
     .selectOption({ label: "Cantilever tutorial" });
@@ -41,7 +45,7 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   );
   await expect(tutorial).toContainText("512 Latin hypercube samples");
   const steps = tutorial.getByRole("region", { name: "Tutorial steps" });
-  async function expectVerticalScrollingOnly() {
+  async function expectTutorialToFitWidth() {
     const { horizontalOverflow, verticalOverflow, horizontalScroll } =
       await steps.evaluate((el) => ({
         horizontalOverflow: el.scrollWidth - el.clientWidth,
@@ -50,14 +54,26 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
       }));
     expect(horizontalOverflow).toBe(0);
     expect(verticalOverflow).toBeGreaterThan(0);
-    expect(horizontalScroll).toBe("hidden");
+    expect(horizontalScroll).toBe("auto");
     const panelWidth = (await steps.boundingBox())!.width;
     expect((await diagram.boundingBox())!.width).toBeLessThan(panelWidth);
     expect(
       (await tutorial.getByRole("table").boundingBox())!.width,
     ).toBeLessThan(panelWidth);
   }
-  await expectVerticalScrollingOnly();
+  await expectTutorialToFitWidth();
+  const wideContentScroll = await steps.evaluate((el) => {
+    const wideContent = document.createElement("div");
+    wideContent.style.width = "800px";
+    wideContent.textContent = "Wide tutorial content";
+    el.querySelector("article")!.append(wideContent);
+    el.scrollLeft = 100;
+    const position = el.scrollLeft;
+    wideContent.remove();
+    el.scrollLeft = 0;
+    return position;
+  });
+  expect(wideContentScroll).toBe(100);
   const lastStep = steps.getByRole("heading", { name: "Sample and optimise" });
   await lastStep.scrollIntoViewIfNeeded();
   await expect(lastStep).toBeInViewport();
@@ -86,7 +102,10 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   expect((await tutorial.boundingBox())!.width).toBeGreaterThan(originalWidth);
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(widthControl).toBeHidden();
-  await expectVerticalScrollingOnly();
+  expect((await tutorial.boundingBox())!.height).toBe(
+    page.viewportSize()!.height,
+  );
+  await expectTutorialToFitWidth();
   await tutorial.getByRole("button", { name: "Close tutorial" }).click();
   await page
     .getByRole("button", { name: "Help/Tutorial", exact: true })
