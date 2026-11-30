@@ -108,7 +108,7 @@ function layoutDot(
   appearance: GraphAppearance,
   ports?: GraphPorts,
 ): string {
-  const { sameRank, betweenRanks, noNodeColours } = appearance;
+  const { sameRank, betweenRanks, noNodeColours, showNodeDetails } = appearance;
   const nodeFill = noNodeColours ? "#ffffff" : "#edf5f3";
   const nodeOutline = noNodeColours ? "#333333" : "#487e79";
   const ids = new Map(p.variables.map((v, i) => [v.id, `n${i}`]));
@@ -128,7 +128,7 @@ function layoutDot(
     const fill = evidenceFill ?? targetFill ?? nodeFill;
     const header = targetFill ?? fill;
     const states: string[] = [];
-    if (posterior) {
+    if (showNodeDetails && posterior) {
       const values = posterior[v.id];
       if (!values || values.length !== v.states.length)
         throw new Error("Missing current node probabilities.");
@@ -140,14 +140,15 @@ function layoutDot(
       );
     }
     const title = `<TR><TD BGCOLOR="${header}" CELLPADDING="2"><FONT COLOR="${contrastText(rgbFromHex(header))}"><B>${labelText(v.label)}</B></FONT></TD></TR>`;
-    const evidence = observed
-      ? `<TR><TD>${labelText(evidenceLabel(v, p.evidence[v.id]))}</TD></TR>`
-      : "";
+    const evidence =
+      showNodeDetails && observed
+        ? `<TR><TD>${labelText(evidenceLabel(v, p.evidence[v.id]))}</TD></TR>`
+        : "";
     const body = states.length
       ? `<TR><TD HEIGHT="8"></TD></TR><TR><TD>${states.map(labelText).join("<BR/>")}</TD></TR>`
       : "";
     const uniform =
-      v.parameterMode === "uniform"
+      showNodeDetails && v.parameterMode === "uniform"
         ? '<TR><TD CELLPADDING="2"><FONT POINT-SIZE="9">Uniform CPT</FONT></TD></TR>'
         : "";
     const label = nodeLabel(

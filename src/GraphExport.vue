@@ -11,7 +11,10 @@ const dialog = ref<HTMLDialogElement>();
 const format = ref<"svg" | "png">("svg");
 const direction = ref<GraphDirection>("auto");
 const colors = ref<GraphRoleColors>({ evidence: "#ffedc7", target: "#dbeafe" });
-const appearance = ref({ ...defaultGraphAppearance });
+const appearance = ref({
+  ...defaultGraphAppearance,
+  showNodeDetails: !!props.probabilities,
+});
 const svg = ref("");
 const error = ref("");
 const rendering = ref(false);
@@ -141,6 +144,15 @@ function close() {
               :disabled="rendering || saving"
               @change="render"
             />
+          </label>
+          <label v-if="!probabilities" class="check">
+            <input
+              type="checkbox"
+              v-model="appearance.showNodeDetails"
+              :disabled="rendering || saving"
+              @change="render"
+            />
+            Show node details
           </label>
           <label class="check">
             <input
