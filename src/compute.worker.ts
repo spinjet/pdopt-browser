@@ -1,3 +1,4 @@
+import { defaultGraphAppearance, graphSpacing } from "./graph-appearance";
 import { binBoundsSchema, outsideBinBounds } from "./domain";
 import ELK from "elkjs/lib/elk-api.js";
 import { z } from "zod";
@@ -92,6 +93,19 @@ self.onmessage = async ({ data }) => {
           .object({
             posterior: z.record(z.string(), z.array(z.number())).optional(),
             direction: z.enum(["auto", "TB", "BT", "LR", "RL"]).default("auto"),
+            appearance: z
+              .object({
+                sameRank: z
+                  .number()
+                  .min(graphSpacing.sameRank.min)
+                  .max(graphSpacing.sameRank.max),
+                betweenRanks: z
+                  .number()
+                  .min(graphSpacing.betweenRanks.min)
+                  .max(graphSpacing.betweenRanks.max),
+                noNodeColours: z.boolean(),
+              })
+              .default(defaultGraphAppearance),
             highlights: z
               .object({
                 colors: z.object({
@@ -110,6 +124,7 @@ self.onmessage = async ({ data }) => {
             opts.posterior,
             opts.direction,
             opts.highlights,
+            opts.appearance,
           ),
         };
       } else if (request.op === "sample") {
