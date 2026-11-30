@@ -22,6 +22,7 @@ export interface CubeFigure {
   shape: number[];
   probabilities: number[];
   max: number;
+  minProbability: number;
   normal: CubeNormal;
   sliceIndex: number;
   sliceOnly: boolean;
@@ -90,7 +91,7 @@ export function cubeScene(data: CubeFigure) {
   for (const corner of plane) corner[data.normal] = position;
   const points = [];
   for (const [index, probability] of data.probabilities.entries()) {
-    if (probability <= 0) continue;
+    if (probability <= 0 || probability < data.minProbability) continue;
     const states = cubeStateIndices(data, index);
     const inSlice = states[data.normal] === data.sliceIndex;
     if (data.sliceOnly && !inSlice) continue;

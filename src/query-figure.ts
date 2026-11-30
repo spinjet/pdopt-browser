@@ -276,6 +276,12 @@ function renderCubeFigure(
     );
     heading(`${axis.states[0]} → ${axis.states.at(-1)}`, x, sideWidth);
   }
+  if (data.minProbability > 0)
+    heading(
+      `Minimum joint probability · ${probabilityPercent(data.minProbability, options.digits)}`,
+      x,
+      sideWidth,
+    );
   heading("Joint probability", x, sideWidth);
   const colours = figurePalettes[options.palette];
   const percent = (p: number) => probabilityPercent(p, options.digits);

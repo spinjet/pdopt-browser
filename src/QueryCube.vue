@@ -25,6 +25,9 @@ const props = defineProps<{
 const rotation = defineModel<CubeRotation>("rotation", { required: true });
 const zoom = defineModel<number>("zoom", { required: true });
 const sliceOnly = defineModel<boolean>("sliceOnly", { required: true });
+const thresholdPercentOfMax = defineModel<number>("thresholdPercentOfMax", {
+  required: true,
+});
 const emit = defineEmits<{ normal: [CubeNormal]; slice: [number] }>();
 const svg = computed(() => renderCubePlot(props.data, props.palette));
 const normalAxis = computed(() => props.data.axes[props.data.normal]);
@@ -221,6 +224,23 @@ function keyboard(event: KeyboardEvent) {
       </fieldset>
       <fieldset>
         <legend>View</legend>
+        <label class="field cube-zoom">
+          Minimum joint probability
+          <input
+            v-model.number="thresholdPercentOfMax"
+            type="range"
+            aria-label="Minimum joint probability"
+            :aria-valuetext="percent(data.minProbability)"
+            min="0"
+            max="100"
+            step="1"
+            :disabled="data.max === 0"
+          />
+          <span
+            >{{ percent(data.minProbability) }} of
+            {{ percent(data.max) }} max</span
+          >
+        </label>
         <label class="field cube-zoom">
           Zoom
           <input

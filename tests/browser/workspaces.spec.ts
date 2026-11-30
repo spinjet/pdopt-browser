@@ -739,6 +739,18 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await expect(tooltip).toContainText("Z · Failure");
   await expect(tooltip).toContainText("No");
   await expect(tooltip).toContainText("6.250%");
+  const threshold = sidebar.getByRole("slider", {
+    name: "Minimum joint probability",
+  });
+  for (let i = 0; i < 5; i++) await threshold.press("PageUp");
+  await expect(threshold).toHaveAttribute("aria-valuetext", "9.375%");
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(6);
+  await threshold.press("End");
+  await expect(threshold).toHaveAttribute("aria-valuetext", "18.750%");
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  await expect(point).toHaveCount(0);
+  await threshold.press("Home");
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
   const initial = await point.getAttribute("cx");
   await cube.dispatchEvent("wheel", { deltaY: -120 });
   await expect(sidebar.getByRole("slider", { name: "Zoom" })).not.toHaveValue(
@@ -793,6 +805,8 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await normal.selectOption({ label: "Z · Failure" });
   await slice.selectOption({ label: "Yes" });
   await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  await threshold.press("End");
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(1);
   const exportedX = await cube
     .locator('[data-cube-cell="1"]')
     .getAttribute("cx");
@@ -806,7 +820,8 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   expect(svg).toContain("3D joint probability cube");
   expect(svg).toContain("Failure = Yes");
   expect(svg).toContain(`data-cube-cell="1" cx="${exportedX}"`);
-  expect(svg.match(/data-cube-cell=/g)).toHaveLength(4);
+  expect(svg.match(/data-cube-cell=/g)).toHaveLength(1);
+  expect(svg).toContain("18.750%");
   await figure
     .getByRole("combobox", { name: "Figure format" })
     .selectOption("png");
@@ -827,6 +842,8 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await page
     .getByRole("checkbox", { name: "Show selected slice only" })
     .uncheck();
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  await threshold.press("Home");
   await expect(point).toHaveAttribute("cx", rotated!);
 });
 
