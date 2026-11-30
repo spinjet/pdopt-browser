@@ -1,5 +1,11 @@
 import { contrastText, rgbFromHex } from "./colors";
-import { cubeScene, type CubeFigure } from "./query-cube";
+import {
+  cubeAxisColours,
+  cubeAxisNames,
+  cubePlotSize,
+  cubeScene,
+  type CubeFigure,
+} from "./query-cube";
 
 export type QueryFigureData =
   | CubeFigure
@@ -141,32 +147,14 @@ interface FigureOptions {
   digits?: number;
 }
 
-function renderCubeFigure(
+export function renderCubePlot(
   data: CubeFigure,
-  widthMm: number,
-  options: FigureOptions,
+  palette: FigurePalette,
+  digits?: number,
+  withTitles = false,
 ) {
-  const width = 640;
-  const x = 22;
-  const ctx = document.createElement("canvas").getContext("2d");
-  if (ctx) ctx.font = `${fontSize}px ${font}`;
-  const measure = (text: string) =>
-    ctx?.measureText(text).width ?? text.length * 8;
+  const scene = cubeScene(data);
   const elements: string[] = [];
-  let y = padding + fontSize;
-  function heading(value: string, bold = false) {
-    const lines = wrapLabel(value, width - 2 * x, measure);
-    elements.push(label(lines, x, y, bold ? 'font-weight="bold"' : ""));
-    y += lines.length * lineHeight + 7;
-  }
-  if (options.caption) heading(options.caption);
-  const depth = data.axes[2];
-  const sliceLabel = `${depth.label} = ${depth.states[data.sliceIndex]}`;
-  heading(
-    `${data.sliceOnly ? "Selected slice" : "Highlighted slice"} · ${sliceLabel}`,
-    true,
-  );
-  const scene = cubeScene(data, width / 2, y + 205);
   const line = (
     a: { x: number; y: number },
     b: { x: number; y: number },
@@ -181,51 +169,97 @@ function renderCubeFigure(
   );
   for (const [a, b] of scene.edges)
     elements.push(line(a, b, 'stroke="#94a9b7" stroke-width="1.25"'));
-  const axisNames = ["X", "Y", "Z"];
-  const axisColours = ["#176080", "#32745e", "#895a37"];
   for (const [i, end] of scene.axisEnds.entries()) {
     elements.push(
-      line(scene.origin, end, `stroke="${axisColours[i]}" stroke-width="2.5"`),
+      line(
+        scene.origin,
+        end,
+        `stroke="${cubeAxisColours[i]}" stroke-width="2.5"`,
+      ),
     );
     elements.push(
       label(
-        [axisNames[i]],
+        [cubeAxisNames[i]],
         end.x + 5,
         end.y - 5,
-        `fill="${axisColours[i]}" font-weight="bold"`,
+        `fill="${cubeAxisColours[i]}" font-weight="bold"`,
       ),
     );
   }
-  const colours = figurePalettes[options.palette];
-  const stops = colours.map(rgbFromHex);
-  const percent = (p: number) => probabilityPercent(p, options.digits);
+  const stops = figurePalettes[palette].map(rgbFromHex);
   for (const point of scene.points) {
-    const title = data.axes
-      .map((axis, i) => `${axis.label}: ${axis.states[point.states[i]]}`)
-      .join(" · ");
+    const title = withTitles
+      ? data.axes
+          .map((axis, i) => `${axis.label}: ${axis.states[point.states[i]]}`)
+          .join(" · ")
+      : "";
     const rgb = paletteColor(
       stops,
       data.max ? point.probability / data.max : 0,
     );
     const outline = point.inSlice ? "#425968" : "#7e929f";
     elements.push(
-      `<circle data-cube-cell="${point.index}" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${scene.radius}" fill="rgb(${rgb.join(",")})" stroke="${outline}" stroke-width="0.8" opacity="${point.inSlice ? 1 : 0.45}"><title>${escapeXml(title)} · ${percent(point.probability)}</title></circle>`,
+      `<circle data-cube-cell="${point.index}" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${scene.radius}" fill="rgb(${rgb.join(",")})" stroke="${outline}" stroke-width="0.8" opacity="${point.inSlice ? 1 : 0.45}">${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(point.probability, digits)}</title>` : ""}</circle>`,
     );
   }
-  y += 419;
+  return elements.join("");
+}
+
+function renderCubeFigure(
+  data: CubeFigure,
+  widthMm: number,
+  options: FigureOptions,
+) {
+  const width = 720;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (ctx) ctx.font = `${fontSize}px ${font}`;
+  const measure = (text: string) =>
+    ctx?.measureText(text).width ?? text.length * 8;
+  const elements: string[] = [];
+  let y = padding + fontSize;
+  function heading(
+    value: string,
+    x: number,
+    maxWidth: number,
+    attributes = "",
+  ) {
+    const lines = wrapLabel(value, maxWidth, measure);
+    elements.push(label(lines, x, y, attributes));
+    y += lines.length * lineHeight + 8;
+  }
+  if (options.caption) heading(options.caption, padding, width - 2 * padding);
+  const plotTop = y - fontSize;
+  elements.push(
+    `<svg x="${padding}" y="${plotTop}" width="${cubePlotSize}" height="${cubePlotSize}" viewBox="0 0 ${cubePlotSize} ${cubePlotSize}" overflow="hidden">${renderCubePlot(data, options.palette, options.digits, true)}</svg>`,
+  );
+  const x = cubePlotSize + 2 * padding;
+  const sideWidth = width - x - padding;
+  const normal = data.axes[data.normal];
+  heading(
+    `${data.sliceOnly ? "Selected slice" : "Highlighted slice"} · ${normal.label} = ${normal.states[data.sliceIndex]}`,
+    x,
+    sideWidth,
+    'font-weight="bold"',
+  );
   for (const [i, axis] of data.axes.entries()) {
     heading(
-      `${axisNames[i]} · ${axis.label} (${axis.states[0]} → ${axis.states.at(-1)})`,
+      `${cubeAxisNames[i]} · ${axis.label}`,
+      x,
+      sideWidth,
+      `fill="${cubeAxisColours[i]}" font-weight="bold"`,
     );
+    heading(`${axis.states[0]} → ${axis.states.at(-1)}`, x, sideWidth);
   }
-  heading("Joint probability");
+  heading("Joint probability", x, sideWidth);
+  const colours = figurePalettes[options.palette];
+  const percent = (p: number) => probabilityPercent(p, options.digits);
   const gradient = colours
     .map(
       (colour, i) =>
         `<stop offset="${i / (colours.length - 1)}" stop-color="${colour}"/>`,
     )
     .join("");
-  const scaleWidth = 220;
+  const scaleWidth = sideWidth;
   elements.push(
     `<defs><linearGradient id="cube-probability-scale">${gradient}</linearGradient></defs><rect data-colorbar="" x="${x}" y="${y - fontSize}" width="${scaleWidth}" height="9" fill="${data.max ? "url(#cube-probability-scale)" : colours[0]}"/>`,
   );
@@ -233,7 +267,7 @@ function renderCubeFigure(
   elements.push(
     label([percent(data.max)], x + scaleWidth, y + 11, 'text-anchor="end"'),
   );
-  const height = y + 25;
+  const height = Math.max(plotTop + cubePlotSize + padding, y + 25);
   const heightMm = (widthMm * height) / width;
   return {
     svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img" aria-label="3D joint probability cube"><title>3D joint probability cube</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${elements.join("")}</g></svg>`,

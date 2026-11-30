@@ -4,7 +4,12 @@ import { stateLabel, type Project } from "./domain";
 import type { JointResult } from "./engine";
 import QueryFigureExport from "./QueryFigureExport.vue";
 import QueryCube from "./QueryCube.vue";
-import { defaultCubeRotation, type CubeFigure } from "./query-cube";
+import {
+  cubeAxisOrder,
+  defaultCubeRotation,
+  type CubeFigure,
+  type CubeNormal,
+} from "./query-cube";
 import Papa from "papaparse";
 import { download } from "./files";
 import {
@@ -32,6 +37,7 @@ const digits = computed(() => props.project.probabilityDecimalPlaces ?? 3);
 const percent = (p: number) => probabilityPercent(p, digits.value);
 const presentation = ref<"diagram" | "cube" | "table">("diagram");
 const rotation = ref({ ...defaultCubeRotation });
+const zoom = ref(1);
 const sliceOnly = ref(false);
 const rowAxis = ref(0),
   columnAxis = ref(1);
@@ -60,6 +66,7 @@ watch(
     if (presentation.value === "cube" && props.result.shape.length !== 3)
       presentation.value = "diagram";
     rotation.value = { ...defaultCubeRotation };
+    zoom.value = 1;
     sliceOnly.value = false;
     rowAxis.value = 0;
     columnAxis.value = 1;
@@ -192,6 +199,11 @@ function cellKeys(event: KeyboardEvent, row: number, col: number) {
 }
 const labels = (v: Project["variables"][number]) =>
   v.states.map((_, index) => stateLabel(v, index));
+function setCubeNormal(normal: CubeNormal) {
+  const [column, row] = cubeAxisOrder.filter((_, axis) => axis !== normal);
+  setAxis("column", column);
+  setAxis("row", row);
+}
 const cubeFigure = computed<CubeFigure>(() => {
   const depthAxis = sliceAxes.value[0].index;
   const axis = (index: number) => ({
@@ -201,13 +213,19 @@ const cubeFigure = computed<CubeFigure>(() => {
   });
   return {
     kind: "cube",
-    axes: [axis(columnAxis.value), axis(rowAxis.value), axis(depthAxis)],
+    axes: [
+      axis(cubeAxisOrder[0]),
+      axis(cubeAxisOrder[1]),
+      axis(cubeAxisOrder[2]),
+    ],
     shape: props.result.shape,
     probabilities: props.result.posterior,
     max: max.value,
+    normal: cubeAxisOrder.indexOf(depthAxis as 0 | 1 | 2) as CubeNormal,
     sliceIndex: sliceStates.value[depthAxis],
     sliceOnly: sliceOnly.value,
     rotation: rotation.value,
+    zoom: zoom.value,
   };
 });
 const figure = computed<QueryFigureData>(() => {
@@ -320,7 +338,7 @@ const figure = computed<QueryFigureData>(() => {
       </table>
     </template>
     <template v-else-if="presentation !== 'table'">
-      <div class="heatmap-toolbar">
+      <div v-if="presentation === 'diagram'" class="heatmap-toolbar">
         <template v-if="variables.length > 2">
           <label
             >Rows
@@ -363,22 +381,11 @@ const figure = computed<QueryFigureData>(() => {
             </select>
           </label>
         </template>
-        <label v-if="presentation === 'cube'" class="check">
-          <input v-model="sliceOnly" type="checkbox" />Show selected slice only
-        </label>
-        <div
-          v-if="presentation === 'diagram'"
-          id="heatmap-caption"
-          class="heatmap-caption"
-        >
+        <div id="heatmap-caption" class="heatmap-caption">
           Joint probability · {{ rowVariable.label }} by
           {{ columnVariable.label }}
         </div>
-        <div
-          v-if="presentation === 'diagram'"
-          class="heatmap-scale"
-          aria-label="Joint probability scale"
-        >
+        <div class="heatmap-scale" aria-label="Joint probability scale">
           <span>{{ percent(0) }}</span
           ><span
             class="heatmap-gradient"
@@ -390,7 +397,11 @@ const figure = computed<QueryFigureData>(() => {
       <QueryCube
         v-if="presentation === 'cube'"
         v-model:rotation="rotation"
+        v-model:zoom="zoom"
+        v-model:slice-only="sliceOnly"
         :data="cubeFigure"
+        @normal="setCubeNormal"
+        @slice="sliceStates[sliceAxes[0].index] = $event"
         :palette="palette"
         :digits="digits"
       />

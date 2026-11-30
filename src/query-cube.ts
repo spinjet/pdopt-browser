@@ -10,6 +10,11 @@ export interface CubeRotation {
 }
 
 export const defaultCubeRotation: CubeRotation = { yaw: -35, pitch: 25 };
+export const cubeAxisNames = ["X", "Y", "Z"] as const;
+export const cubeAxisOrder = [1, 0, 2] as const;
+export const cubeAxisColours = ["#176080", "#32745e", "#895a37"] as const;
+export const cubePlotSize = 440;
+export type CubeNormal = 0 | 1 | 2;
 
 export interface CubeFigure {
   kind: "cube";
@@ -17,14 +22,35 @@ export interface CubeFigure {
   shape: number[];
   probabilities: number[];
   max: number;
+  normal: CubeNormal;
   sliceIndex: number;
   sliceOnly: boolean;
   rotation: CubeRotation;
+  zoom: number;
 }
 
 type Point3 = [number, number, number];
 
-export function cubeScene(data: CubeFigure, centerX: number, centerY: number) {
+function cubeStateIndices(data: CubeFigure, index: number) {
+  const states = new Array<number>(3);
+  for (let i = 2; i >= 0; i--) {
+    states[i] = index % data.shape[i];
+    index = Math.floor(index / data.shape[i]);
+  }
+  return data.axes.map((axis) => states[axis.index]);
+}
+
+export function cubePointValues(data: CubeFigure, index: number) {
+  const states = cubeStateIndices(data, index);
+  return data.axes.map((axis, i) => ({
+    label: axis.label,
+    value: axis.states[states[i]],
+  }));
+}
+
+export function cubeScene(data: CubeFigure) {
+  const center = cubePlotSize / 2;
+  const scale = 235 * data.zoom;
   const yaw = (data.rotation.yaw * Math.PI) / 180;
   const pitch = (data.rotation.pitch * Math.PI) / 180;
   const [cosYaw, sinYaw, cosPitch, sinPitch] = [
@@ -38,8 +64,8 @@ export function cubeScene(data: CubeFigure, centerX: number, centerY: number) {
     const back = x * sinYaw + z * cosYaw;
     const up = y * cosPitch - back * sinPitch;
     return {
-      x: centerX + 230 * across,
-      y: centerY - 230 * up,
+      x: center + scale * across,
+      y: center - scale * up,
       depth: y * sinPitch + back * cosPitch,
     };
   }
@@ -53,23 +79,20 @@ export function cubeScene(data: CubeFigure, centerX: number, centerY: number) {
       .map((bit) => [start, projected[i ^ bit]]),
   );
   const strata = (index: number, count: number) => (index + 0.5) / count - 0.5;
-  const z = strata(data.sliceIndex, data.axes[2].states.length);
-  const plane: Point3[] = [
-    [-0.5, -0.5, z],
-    [0.5, -0.5, z],
-    [0.5, 0.5, z],
-    [-0.5, 0.5, z],
-  ];
-  const strides = data.shape.map((_, i) =>
-    data.shape.slice(i + 1).reduce((product, size) => product * size, 1),
+  const position = strata(
+    data.sliceIndex,
+    data.axes[data.normal].states.length,
   );
+  const plane = corners.filter((corner) => corner[data.normal] < 0);
+  // The corner enumeration follows binary order. Swap the last two to walk
+  // around the plane so the outline does not cross itself.
+  [plane[2], plane[3]] = [plane[3], plane[2]];
+  for (const corner of plane) corner[data.normal] = position;
   const points = [];
   for (const [index, probability] of data.probabilities.entries()) {
     if (probability <= 0) continue;
-    const states = data.axes.map(
-      ({ index: axis }) => Math.floor(index / strides[axis]) % data.shape[axis],
-    );
-    const inSlice = states[2] === data.sliceIndex;
+    const states = cubeStateIndices(data, index);
+    const inSlice = states[data.normal] === data.sliceIndex;
     if (data.sliceOnly && !inSlice) continue;
     const [x, y, z] = states.map((state, axis) =>
       strata(state, data.axes[axis].states.length),
@@ -82,7 +105,10 @@ export function cubeScene(data: CubeFigure, centerX: number, centerY: number) {
     plane: plane.map(project),
     origin: projected[0],
     axisEnds: [projected[4], projected[2], projected[1]],
-    radius: Math.max(1.3, Math.min(7, 92 / Math.max(...data.shape))),
+    radius: Math.max(
+      1.3,
+      Math.min(10, (92 * data.zoom) / Math.max(...data.shape)),
+    ),
     points,
   };
 }

@@ -699,7 +699,7 @@ test("groups exploration views and remembers the selected view", async ({
   await expect(study).toBeInViewport({ ratio: 1 });
 });
 
-test("rotates and exports a three-target probability cube with a linked slice", async ({
+test("inspects, rotates, zooms and exports a three-target cube with a linked slice", async ({
   page,
 }) => {
   await page.goto(process.env.TEST_PATH || "/");
@@ -715,6 +715,43 @@ test("rotates and exports a three-target probability cube with a linked slice", 
   const cube = page.getByRole("region", { name: "Rotatable probability cube" });
   await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
   const point = cube.locator('[data-cube-cell="0"]');
+  const sidebar = page.getByRole("complementary", { name: "3D view controls" });
+  await expect(
+    page.getByRole("combobox", { name: "Rows", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("combobox", { name: "Columns", exact: true }),
+  ).toHaveCount(0);
+  await expect(sidebar.getByRole("heading", { name: "Axes" })).toBeVisible();
+  await expect(
+    sidebar.getByRole("heading", { name: "Joint probability" }),
+  ).toBeVisible();
+  const cubeBounds = (await cube.boundingBox())!;
+  expect((await sidebar.boundingBox())!.x).toBeGreaterThan(
+    cubeBounds.x + cubeBounds.width,
+  );
+  await point.hover();
+  const tooltip = cube.getByRole("tooltip");
+  await expect(tooltip).toContainText("X · Material");
+  await expect(tooltip).toContainText("Aluminium");
+  await expect(tooltip).toContainText("Y · Load");
+  await expect(tooltip).toContainText("High");
+  await expect(tooltip).toContainText("Z · Failure");
+  await expect(tooltip).toContainText("No");
+  await expect(tooltip).toContainText("6.250%");
+  const initial = await point.getAttribute("cx");
+  await cube.dispatchEvent("wheel", { deltaY: -120 });
+  await expect(sidebar.getByRole("slider", { name: "Zoom" })).not.toHaveValue(
+    "1",
+  );
+  await expect(point).not.toHaveAttribute("cx", initial!);
+  await expect(tooltip).toBeHidden();
+  await sidebar.getByRole("button", { name: "Reset view" }).click();
+  await expect(point).toHaveAttribute("cx", initial!);
+  await cube.press("+");
+  await expect(sidebar.getByRole("slider", { name: "Zoom" })).toHaveValue(
+    "1.1",
+  );
   const start = await point.getAttribute("cx");
   await cube.press("ArrowRight");
   await expect(point).not.toHaveAttribute("cx", start!);
@@ -729,12 +766,32 @@ test("rotates and exports a three-target probability cube with a linked slice", 
   await expect(point).not.toHaveAttribute("cx", beforeDrag!);
   const rotated = await point.getAttribute("cx");
 
-  await page
-    .getByRole("combobox", { name: "Failure", exact: true })
-    .selectOption({ label: "Yes" });
-  await page
-    .getByRole("checkbox", { name: "Show selected slice only" })
-    .check();
+  const normal = sidebar.getByRole("combobox", { name: "Slice normal" });
+  const slice = sidebar.getByRole("combobox", { name: "Slice value" });
+  const sliceOnly = sidebar.getByRole("checkbox", {
+    name: "Show selected slice only",
+  });
+  const plane = cube.locator("[data-cube-slice]");
+  const defaultPlane = await plane.getAttribute("points");
+  await normal.selectOption({ label: "X · Material" });
+  await slice.selectOption({ label: "Steel" });
+  await sliceOnly.check();
+  await expect(plane).not.toHaveAttribute("points", defaultPlane!);
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  await expect(point).toHaveCount(0);
+  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(1);
+  await page.getByRole("button", { name: "Diagram", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Material", exact: true }),
+  ).toHaveValue("1");
+  await page.getByRole("button", { name: "3D view" }).click();
+  await expect(normal).toHaveValue("0");
+  await normal.selectOption({ label: "Y · Load" });
+  await slice.selectOption({ label: "Low" });
+  await expect(cube.locator('[data-cube-cell="4"]')).toHaveCount(1);
+  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(0);
+  await normal.selectOption({ label: "Z · Failure" });
+  await slice.selectOption({ label: "Yes" });
   await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
   const exportedX = await cube
     .locator('[data-cube-cell="1"]')

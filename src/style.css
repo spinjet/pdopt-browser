@@ -2184,9 +2184,16 @@ footer {
   }
 }
 
-.query-cube {
-  inline-size: 100%;
+.cube-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+  align-items: start;
+  gap: 16px;
   margin-block-start: 8px;
+}
+.query-cube {
+  position: relative;
+  min-inline-size: 0;
   border: 1px solid #dce3e7;
   border-radius: 6px;
   background: white;
@@ -2198,15 +2205,86 @@ footer {
 }
 .query-cube svg {
   display: block;
-  inline-size: min(100%, 680px);
-  block-size: auto;
-  margin-inline: auto;
+  inline-size: 100%;
+  block-size: clamp(290px, calc(100dvh - 16rem), 760px);
+  overflow: hidden;
+  font:
+    13px Arial,
+    Helvetica,
+    sans-serif;
 }
-.cube-controls {
+.cube-sidebar {
+  display: grid;
+  min-inline-size: 0;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.cube-sidebar fieldset,
+.cube-legend {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #dce3e7;
+  border-radius: 6px;
+}
+.cube-sidebar .field,
+.cube-sidebar .check,
+.cube-legend h3,
+.cube-sidebar p {
+  margin-block: 0 6px;
+}
+.cube-sidebar select {
+  width: 100%;
+  min-width: 0;
+}
+.cube-zoom input,
+.cube-legend .heatmap-gradient {
+  width: 100%;
+}
+.cube-legend h3 {
+  font-size: 0.9rem;
+}
+.cube-legend dl,
+.cube-tooltip dl {
+  margin: 0;
+}
+.cube-legend dd,
+.cube-tooltip dd {
+  margin: 0 0 6px;
+}
+.cube-scale-values {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-block-start: 6px;
+  font-size: 0.875rem;
+}
+.cube-tooltip {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  inline-size: min(240px, 100%);
+  padding: 8px 10px;
+  border: 1px solid #a7bbc7;
+  border-radius: 5px;
+  background: white;
+  color: #182b3b;
+  box-shadow: 0 2px 8px #182b3b29;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.cube-tooltip-above {
+  transform: translateY(-100%);
+}
+.cube-tooltip dt {
+  font-weight: 600;
+}
+.cube-tooltip dd:last-child {
+  margin-block-end: 3px;
+}
+@media (max-width: 660px) {
+  .cube-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .query-cube svg {
+    block-size: min(100vw, 440px);
+  }
 }
