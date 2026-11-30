@@ -3,6 +3,15 @@ import { computed, ref, watch } from "vue";
 import { stateLabel, type Project } from "./domain";
 import type { JointResult } from "./engine";
 import QueryFigureExport from "./QueryFigureExport.vue";
+import QueryCube from "./QueryCube.vue";
+import QueryHistogram from "./QueryHistogram.vue";
+import { marginalizeJoint } from "./query-marginal";
+import {
+  cubeAxisOrder,
+  defaultCubeRotation,
+  type CubeFigure,
+  type CubeNormal,
+} from "./query-cube";
 import Papa from "papaparse";
 import { download } from "./files";
 import {
@@ -11,12 +20,13 @@ import {
   probabilityPercent,
   figurePalettes,
   type QueryFigureData,
+  type ProbabilityHistogramData,
 } from "./query-figure";
 const props = defineProps<{
   project: Project;
   result: JointResult;
   current: boolean;
-  caption: string;
+  formatCaption: (targetIds: string[], includeEvidence?: boolean) => string;
 }>();
 const emit = defineEmits<{
   palette: [NonNullable<Project["heatmapPalette"]>];
@@ -28,13 +38,36 @@ const gradient = computed(
 );
 const digits = computed(() => props.project.probabilityDecimalPlaces ?? 3);
 const percent = (p: number) => probabilityPercent(p, digits.value);
-const presentation = ref<"diagram" | "table">("diagram");
+const presentation = ref<
+  "diagram" | "cube" | "table" | "marginal1" | "marginal2"
+>("diagram");
+const marginalAxis = ref(0);
+const showPriorMarginal = ref(false);
+const showsHeatmap = computed(
+  () =>
+    presentation.value === "marginal2" ||
+    (presentation.value === "diagram" && props.result.shape.length > 1),
+);
+const rotation = ref({ ...defaultCubeRotation });
+const zoom = ref(1);
+const sliceOnly = ref(false);
 const rowAxis = ref(0),
   columnAxis = ref(1);
 const sliceStates = ref<number[]>([]);
 const showValues = ref(false);
 const selectedCell = ref({ row: 0, col: 0 });
 const hoveredCell = ref<{ row: number; col: number }>();
+const heatmapViewport = ref<HTMLElement>();
+const heatmapHeight = ref(300);
+watch(heatmapViewport, (viewport, _, onCleanup) => {
+  if (!viewport) return;
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.height)
+      heatmapHeight.value = entry.contentRect.height;
+  });
+  observer.observe(viewport);
+  onCleanup(() => observer.disconnect());
+});
 const filters = ref<Record<string, string>>({}),
   page = ref(0),
   sort = ref("probability");
@@ -42,6 +75,18 @@ watch(
   () => props.result,
   () => {
     filters.value = {};
+    const dimensions = props.result.shape.length;
+    if (
+      (presentation.value === "cube" && dimensions !== 3) ||
+      (presentation.value === "marginal1" && dimensions < 2) ||
+      (presentation.value === "marginal2" && dimensions < 3)
+    )
+      presentation.value = "diagram";
+    marginalAxis.value = 0;
+    showPriorMarginal.value = false;
+    rotation.value = { ...defaultCubeRotation };
+    zoom.value = 1;
+    sliceOnly.value = false;
     rowAxis.value = 0;
     columnAxis.value = 1;
     sliceStates.value = props.result.shape.map(() => 0);
@@ -130,7 +175,19 @@ function setAxis(axis: "row" | "column", index: number) {
   selectedCell.value = { row: 0, col: 0 };
   hoveredCell.value = undefined;
 }
+const marginalHeatmap = computed(() =>
+  presentation.value === "marginal2"
+    ? marginalizeJoint(props.result, [rowAxis.value, columnAxis.value])
+    : undefined,
+);
+const heatmapMax = computed(() =>
+  marginalHeatmap.value
+    ? Math.max(...marginalHeatmap.value.posterior)
+    : max.value,
+);
 function cell(row: number, col: number) {
+  const marginal = marginalHeatmap.value;
+  if (marginal) return marginal.posterior[row * marginal.shape[1] + col];
   const index = props.result.shape.reduce(
     (offset, size, axis) =>
       offset * size +
@@ -158,8 +215,8 @@ function cellDescription(row: number, col: number) {
 }
 const inspectedCell = computed(() => hoveredCell.value ?? selectedCell.value);
 function cellKeys(event: KeyboardEvent, row: number, col: number) {
-  if (event.key === "ArrowUp") row--;
-  else if (event.key === "ArrowDown") row++;
+  if (event.key === "ArrowUp") row++;
+  else if (event.key === "ArrowDown") row--;
   else if (event.key === "ArrowLeft") col--;
   else if (event.key === "ArrowRight") col++;
   else return;
@@ -171,21 +228,80 @@ function cellKeys(event: KeyboardEvent, row: number, col: number) {
     ?.querySelector<HTMLElement>('[data-cell="' + row + "-" + col + '"]')
     ?.focus();
 }
+const labels = (v: Project["variables"][number]) =>
+  v.states.map((_, index) => stateLabel(v, index));
+function setCubeNormal(normal: CubeNormal) {
+  const [column, row] = cubeAxisOrder.filter((_, axis) => axis !== normal);
+  setAxis("column", column);
+  setAxis("row", row);
+}
+const cubeFigure = computed<CubeFigure>(() => {
+  const depthAxis = sliceAxes.value[0].index;
+  const axis = (index: number) => ({
+    index,
+    label: variables.value[index].label,
+    states: labels(variables.value[index]),
+  });
+  return {
+    kind: "cube",
+    axes: [
+      axis(cubeAxisOrder[0]),
+      axis(cubeAxisOrder[1]),
+      axis(cubeAxisOrder[2]),
+    ],
+    shape: props.result.shape,
+    probabilities: props.result.posterior,
+    max: max.value,
+    normal: cubeAxisOrder.indexOf(depthAxis as 0 | 1 | 2) as CubeNormal,
+    sliceIndex: sliceStates.value[depthAxis],
+    sliceOnly: sliceOnly.value,
+    rotation: rotation.value,
+    zoom: zoom.value,
+  };
+});
+const barFigure = computed<
+  Extract<QueryFigureData, { kind: "bars" }> | undefined
+>(() => {
+  const single = variables.value.length === 1;
+  if (!single && presentation.value !== "marginal1") return;
+  const variable = variables.value[single ? 0 : marginalAxis.value];
+  const { prior, posterior } = single
+    ? props.result
+    : marginalizeJoint(props.result, [marginalAxis.value]);
+  return {
+    kind: "bars",
+    axis: variable.label,
+    states: labels(variable).map((label, index) => ({
+      label,
+      prior: prior[index],
+      posterior: posterior[index],
+    })),
+  };
+});
+const histogram = computed<ProbabilityHistogramData | undefined>(() => {
+  if (presentation.value !== "marginal1" || !barFigure.value) return;
+  return {
+    ...barFigure.value,
+    kind: "histogram",
+    distribution: showPriorMarginal.value ? "prior" : "posterior",
+  };
+});
+const priorCaption = computed(() =>
+  histogram.value
+    ? props.formatCaption([variables.value[marginalAxis.value].id], false)
+    : undefined,
+);
+const figureCaption = computed(() => {
+  const targetIds =
+    presentation.value === "marginal1"
+      ? [variables.value[marginalAxis.value].id]
+      : (marginalHeatmap.value?.targetIds ?? props.result.targetIds);
+  return props.formatCaption(targetIds);
+});
 const figure = computed<QueryFigureData>(() => {
-  const labels = (v: Project["variables"][number]) =>
-    v.states.map((_, index) => stateLabel(v, index));
-  if (variables.value.length === 1) {
-    const variable = variables.value[0];
-    return {
-      kind: "bars",
-      axis: variable.label,
-      states: labels(variable).map((label, index) => ({
-        label,
-        prior: props.result.prior[index],
-        posterior: props.result.posterior[index],
-      })),
-    };
-  }
+  if (presentation.value === "cube") return cubeFigure.value;
+  if (histogram.value) return histogram.value;
+  if (barFigure.value) return barFigure.value;
   const rowLabels = labels(rowVariable.value);
   const columnLabels = labels(columnVariable.value);
   return {
@@ -197,12 +313,15 @@ const figure = computed<QueryFigureData>(() => {
     probabilities: rowLabels.map((_, i) =>
       columnLabels.map((_, j) => cell(i, j)),
     ),
-    max: max.value,
+    max: heatmapMax.value,
+    marginal: !!marginalHeatmap.value,
     showValues: showValues.value,
-    slice: sliceAxes.value.map(({ v, index }) => ({
-      id: v.id,
-      label: `${v.label} = ${stateLabel(v, sliceStates.value[index])}`,
-    })),
+    slice: marginalHeatmap.value
+      ? []
+      : sliceAxes.value.map(({ v, index }) => ({
+          id: v.id,
+          label: `${v.label} = ${stateLabel(v, sliceStates.value[index])}`,
+        })),
   };
 });
 </script>
@@ -211,7 +330,8 @@ const figure = computed<QueryFigureData>(() => {
     class="query-result"
     :class="{
       'stale-results': !current,
-      'heatmap-result': variables.length > 1 && presentation === 'diagram',
+      'heatmap-result': showsHeatmap,
+      'histogram-result': !!histogram,
     }"
   >
     <p v-if="!current" class="outdated-label">
@@ -223,6 +343,27 @@ const figure = computed<QueryFigureData>(() => {
         @click="presentation = 'diagram'"
       >
         Diagram
+      </button>
+      <button
+        v-if="variables.length === 3"
+        :aria-pressed="presentation === 'cube'"
+        @click="presentation = 'cube'"
+      >
+        3D view
+      </button>
+      <button
+        v-if="variables.length > 2"
+        :aria-pressed="presentation === 'marginal2'"
+        @click="presentation = 'marginal2'"
+      >
+        2D marginal
+      </button>
+      <button
+        v-if="variables.length > 1"
+        :aria-pressed="presentation === 'marginal1'"
+        @click="presentation = 'marginal1'"
+      >
+        1D marginal
       </button>
       <button
         :aria-pressed="presentation === 'table'"
@@ -238,8 +379,9 @@ const figure = computed<QueryFigureData>(() => {
         Export table CSV
       </button>
     </div>
-    <template v-if="variables.length === 1">
-      <div v-if="presentation === 'diagram'" class="chart-legend">
+    <QueryHistogram v-if="histogram" :data="histogram" :digits="digits" />
+    <template v-else-if="barFigure">
+      <div v-if="presentation !== 'table'" class="chart-legend">
         <span class="prior-key"></span>Prior
         <span class="posterior-key"></span>Posterior
       </div>
@@ -252,30 +394,30 @@ const figure = computed<QueryFigureData>(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.index">
-            <th>{{ stateLabel(variables[0], row.states[0]) }}</th>
+          <tr v-for="(state, index) in barFigure.states" :key="index">
+            <th scope="row">{{ state.label }}</th>
             <td>
               <div
-                v-if="presentation === 'diagram'"
+                v-if="presentation !== 'table'"
                 class="prob-bar prior"
-                :style="{ width: `${row.prior * 100}%` }"
+                :style="{ width: `${state.prior * 100}%` }"
               ></div>
-              {{ percent(row.prior) }}
+              {{ percent(state.prior) }}
             </td>
             <td>
               <div
-                v-if="presentation === 'diagram'"
+                v-if="presentation !== 'table'"
                 class="prob-bar posterior"
-                :style="{ width: `${row.probability * 100}%` }"
+                :style="{ width: `${state.posterior * 100}%` }"
               ></div>
-              {{ percent(row.probability) }}
+              {{ percent(state.posterior) }}
             </td>
           </tr>
         </tbody>
       </table>
     </template>
-    <template v-else-if="presentation === 'diagram'">
-      <div class="heatmap-toolbar">
+    <template v-else-if="presentation !== 'table'">
+      <div v-if="showsHeatmap" class="heatmap-toolbar">
         <template v-if="variables.length > 2">
           <label
             >Rows
@@ -309,7 +451,9 @@ const figure = computed<QueryFigureData>(() => {
               </option>
             </select>
           </label>
-          <label v-for="{ v, index } in sliceAxes" :key="v.id"
+          <label
+            v-for="{ v, index } in marginalHeatmap ? [] : sliceAxes"
+            :key="v.id"
             >{{ v.label }}
             <select v-model.number="sliceStates[index]">
               <option v-for="(_, i) in v.states" :key="i" :value="i">
@@ -319,101 +463,144 @@ const figure = computed<QueryFigureData>(() => {
           </label>
         </template>
         <div id="heatmap-caption" class="heatmap-caption">
-          Joint probability · {{ rowVariable.label }} by
+          {{ marginalHeatmap ? "Marginal probability" : "Joint probability" }} ·
+          {{ rowVariable.label }} by
           {{ columnVariable.label }}
         </div>
-        <div class="heatmap-scale" aria-label="Joint probability scale">
+        <div
+          class="heatmap-scale"
+          :aria-label="
+            marginalHeatmap
+              ? 'Marginal probability scale'
+              : 'Joint probability scale'
+          "
+        >
           <span>{{ percent(0) }}</span
           ><span
             class="heatmap-gradient"
             :style="{ background: gradient }"
           ></span
-          ><span>{{ percent(max) }}</span>
+          ><span>{{ percent(heatmapMax) }}</span>
         </div>
       </div>
-      <p v-if="sliceAxes.length" class="tiny muted">
-        This slice shows joint probabilities on the scale of the full
-        distribution.
-      </p>
-      <div class="heatmap-scroll" @mouseleave="hoveredCell = undefined">
-        <table
-          class="joint-heatmap"
-          aria-labelledby="heatmap-caption"
-          :style="{
-            '--heatmap-columns': columnVariable.states.length,
-            '--heatmap-cell-width': showValues
-              ? `${Math.max(3.65, 1.4 + digits * 0.45)}rem`
-              : '3.65rem',
-          }"
+      <QueryCube
+        v-if="presentation === 'cube'"
+        v-model:rotation="rotation"
+        v-model:zoom="zoom"
+        v-model:slice-only="sliceOnly"
+        :data="cubeFigure"
+        @normal="setCubeNormal"
+        @slice="sliceStates[sliceAxes[0].index] = $event"
+        :palette="palette"
+        :digits="digits"
+      />
+      <template v-else>
+        <p v-if="marginalHeatmap" class="tiny muted">
+          Summed across {{ sliceAxes.map(({ v }) => v.label).join(", ") }}.
+        </p>
+        <p v-else-if="sliceAxes.length" class="tiny muted">
+          This slice shows joint probabilities on the scale of the full
+          distribution.
+        </p>
+        <div
+          ref="heatmapViewport"
+          class="heatmap-scroll"
+          @mouseleave="hoveredCell = undefined"
         >
-          <thead>
-            <tr>
-              <th scope="col">
-                <span :title="rowVariable.label + ' / ' + columnVariable.label">
-                  {{ rowVariable.label }} / {{ columnVariable.label }}
-                </span>
-              </th>
-              <th v-for="(_, j) in columnVariable.states" :key="j" scope="col">
-                <span :title="stateLabel(columnVariable, j)">{{
-                  stateLabel(columnVariable, j)
-                }}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(_, i) in rowVariable.states" :key="i">
-              <th scope="row">
-                <span :title="stateLabel(rowVariable, i)">{{
-                  stateLabel(rowVariable, i)
-                }}</span>
-              </th>
-              <td v-for="(_, j) in columnVariable.states" :key="j">
-                <button
-                  :data-cell="i + '-' + j"
-                  :aria-label="cellDescription(i, j)"
-                  :title="percent(cell(i, j))"
-                  :aria-pressed="
-                    selectedCell.row === i && selectedCell.col === j
-                  "
-                  :tabindex="
-                    selectedCell.row === i && selectedCell.col === j ? 0 : -1
-                  "
-                  :style="{
-                    background: heatmapColor(cell(i, j), max, palette),
-                    color: heatmapText(cell(i, j), max, palette),
-                  }"
-                  @mouseenter="hoveredCell = { row: i, col: j }"
-                  @focus="
-                    selectedCell = { row: i, col: j };
-                    hoveredCell = undefined;
-                  "
-                  @click="selectedCell = { row: i, col: j }"
-                  @keydown="cellKeys($event, i, j)"
+          <table
+            class="joint-heatmap"
+            aria-labelledby="heatmap-caption"
+            :style="{
+              '--heatmap-columns': columnVariable.states.length,
+              '--heatmap-rows': rowVariable.states.length,
+              '--heatmap-height': heatmapHeight + 'px',
+            }"
+          >
+            <colgroup>
+              <col class="heatmap-row-axis" />
+              <col v-for="(_, j) in columnVariable.states" :key="j" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">
+                  <span
+                    :title="rowVariable.label + ' / ' + columnVariable.label"
+                  >
+                    {{ rowVariable.label }} / {{ columnVariable.label }}
+                  </span>
+                </th>
+                <th
+                  v-for="(_, j) in columnVariable.states"
+                  :key="j"
+                  scope="col"
                 >
-                  {{ showValues ? percent(cell(i, j)) : "" }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="heatmap-detail">
-        {{ cellDescription(inspectedCell.row, inspectedCell.col) }}
-      </p>
+                  <span :title="stateLabel(columnVariable, j)">{{
+                    stateLabel(columnVariable, j)
+                  }}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="i in rowVariable.states.map(
+                  (_, j) => rowVariable.states.length - 1 - j,
+                )"
+                :key="i"
+              >
+                <th scope="row">
+                  <span :title="stateLabel(rowVariable, i)">{{
+                    stateLabel(rowVariable, i)
+                  }}</span>
+                </th>
+                <td v-for="(_, j) in columnVariable.states" :key="j">
+                  <button
+                    :data-cell="i + '-' + j"
+                    :aria-label="cellDescription(i, j)"
+                    :title="percent(cell(i, j))"
+                    :aria-pressed="
+                      selectedCell.row === i && selectedCell.col === j
+                    "
+                    :tabindex="
+                      selectedCell.row === i && selectedCell.col === j ? 0 : -1
+                    "
+                    :style="{
+                      background: heatmapColor(cell(i, j), heatmapMax, palette),
+                      color: heatmapText(cell(i, j), heatmapMax, palette),
+                    }"
+                    @mouseenter="hoveredCell = { row: i, col: j }"
+                    @focus="
+                      selectedCell = { row: i, col: j };
+                      hoveredCell = undefined;
+                    "
+                    @click="selectedCell = { row: i, col: j }"
+                    @keydown="cellKeys($event, i, j)"
+                  >
+                    {{ showValues ? percent(cell(i, j)) : "" }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="heatmap-detail">
+          {{ cellDescription(inspectedCell.row, inspectedCell.col) }}
+        </p>
+      </template>
     </template>
     <div
       :class="
-        presentation === 'diagram' ? 'figure-toolbar' : 'table-format-control'
+        presentation !== 'table' ? 'figure-toolbar' : 'table-format-control'
       "
       role="group"
       :aria-label="
-        presentation === 'diagram' ? 'Figure controls' : 'Table formatting'
+        presentation !== 'table' ? 'Figure controls' : 'Table formatting'
       "
     >
       <QueryFigureExport
-        v-if="presentation === 'diagram'"
+        v-if="presentation !== 'table'"
         :data="figure"
-        :caption="caption"
+        :caption="figureCaption"
+        :prior-caption="priorCaption"
         :heatmap-palette="palette"
         :digits="digits"
       />
@@ -436,8 +623,26 @@ const figure = computed<QueryFigureData>(() => {
           "
         />
       </label>
-      <template v-if="variables.length > 1 && presentation === 'diagram'">
+      <template v-if="histogram">
+        <label class="result-inline"
+          >Marginal variable
+          <select v-model.number="marginalAxis">
+            <option
+              v-for="(variable, index) in variables"
+              :key="variable.id"
+              :value="index"
+            >
+              {{ variable.label }}
+            </option>
+          </select>
+        </label>
         <label class="check"
+          ><input type="checkbox" v-model="showPriorMarginal" />Show
+          prior</label
+        >
+      </template>
+      <template v-if="showsHeatmap || presentation === 'cube'">
+        <label v-if="showsHeatmap" class="check"
           ><input type="checkbox" v-model="showValues" />Show values</label
         >
         <label class="result-inline"

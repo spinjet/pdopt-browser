@@ -1289,19 +1289,8 @@ footer {
 .heatmap-result .heatmap-scroll {
   flex: 1;
   contain: size;
-  min-height: clamp(300px, 35dvh, 340px);
-}
-.heatmap-result .joint-heatmap {
-  height: 100%;
-}
-.heatmap-result .joint-heatmap td {
-  position: relative;
-  height: 26px;
-}
-.heatmap-result .joint-heatmap td button {
-  position: absolute;
-  inset: 0;
-  height: 100%;
+  container-type: inline-size;
+  min-height: 300px;
 }
 .figure-toolbar {
   display: flex;
@@ -1424,25 +1413,31 @@ footer {
   max-height: none;
 }
 .joint-heatmap {
+  --row-label-width: clamp(4.5rem, 23cqw, 10rem);
+  --cell-size: min(
+    calc((100cqw - var(--row-label-width)) / var(--heatmap-columns)),
+    max(20px, calc((var(--heatmap-height) - 42px) / var(--heatmap-rows)))
+  );
   table-layout: fixed;
-  width: 100%;
-  min-width: calc(
-    9rem + var(--heatmap-columns) * var(--heatmap-cell-width, 3.65rem)
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: calc(
+    var(--row-label-width) + var(--cell-size) * var(--heatmap-columns)
   );
 }
 .joint-heatmap :is(th, td) {
   padding: 0;
   min-width: 0;
-  border: 1px solid white;
+  border: 0;
+}
+.joint-heatmap .heatmap-row-axis {
+  inline-size: var(--row-label-width);
 }
 .joint-heatmap th {
   padding: 3px 5px;
   line-height: 1.2;
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
-}
-.joint-heatmap th:first-child {
-  width: 9rem;
 }
 .joint-heatmap th span {
   display: -webkit-box;
@@ -1451,11 +1446,19 @@ footer {
   overflow: hidden;
   white-space: normal;
 }
+.joint-heatmap tbody th {
+  padding-block: 0;
+}
+.joint-heatmap tbody th span {
+  max-block-size: var(--cell-size);
+}
 .joint-heatmap td button {
-  width: 100%;
-  min-height: 26px;
+  inline-size: 100%;
+  block-size: var(--cell-size);
   display: block;
-  border: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid white;
   border-radius: 2px;
   padding: 2px;
   font: inherit;
@@ -2179,4 +2182,198 @@ footer {
   .training-data-review {
     margin-inline: 12px;
   }
+}
+
+.cube-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+  align-items: start;
+  gap: 16px;
+  margin-block-start: 8px;
+}
+.query-cube {
+  position: relative;
+  min-inline-size: 0;
+  border: 1px solid #dce3e7;
+  border-radius: 6px;
+  background: white;
+  cursor: grab;
+  touch-action: none;
+}
+.query-cube:active {
+  cursor: grabbing;
+}
+.query-cube svg {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(290px, calc(100dvh - 16rem), 760px);
+  overflow: hidden;
+  font:
+    13px Arial,
+    Helvetica,
+    sans-serif;
+}
+.cube-sidebar {
+  display: grid;
+  min-inline-size: 0;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.cube-sidebar fieldset,
+.cube-legend {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #dce3e7;
+  border-radius: 6px;
+}
+.cube-sidebar .field,
+.cube-sidebar .check,
+.cube-legend h3,
+.cube-sidebar p {
+  margin-block: 0 6px;
+}
+.cube-sidebar select {
+  width: 100%;
+  min-width: 0;
+}
+.cube-zoom input,
+.cube-legend .heatmap-gradient {
+  width: 100%;
+}
+.cube-legend h3 {
+  font-size: 0.9rem;
+}
+.cube-legend dl,
+.cube-tooltip dl {
+  margin: 0;
+}
+.cube-legend dd,
+.cube-tooltip dd {
+  margin: 0 0 6px;
+}
+.cube-scale-values {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.875rem;
+}
+.cube-tooltip {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  inline-size: min(240px, 100%);
+  padding: 8px 10px;
+  border: 1px solid #a7bbc7;
+  border-radius: 5px;
+  background: white;
+  color: #182b3b;
+  box-shadow: 0 2px 8px #182b3b29;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.cube-tooltip-above {
+  transform: translateY(-100%);
+}
+.cube-tooltip dt {
+  font-weight: 600;
+}
+.cube-tooltip dd:last-child {
+  margin-block-end: 3px;
+}
+@media (max-width: 660px) {
+  .cube-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .query-cube svg {
+    block-size: min(100vw, 440px);
+  }
+}
+
+.histogram-result {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.histogram-result > :not(.query-histogram) {
+  flex: 0 0 auto;
+}
+.query-histogram {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 160px;
+  margin: 12px 0 0;
+  font-size: 0.875rem;
+}
+.query-histogram figcaption {
+  margin-block-end: 8px;
+  font-weight: 600;
+}
+.histogram-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-block-size: 0;
+}
+.histogram-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin-block-end: 3rem;
+  padding-inline-end: 8px;
+  text-align: end;
+}
+.histogram-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.histogram-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--histogram-states), minmax(0, 1fr));
+  min-inline-size: calc(var(--histogram-states) * 4rem);
+  block-size: 100%;
+}
+.histogram-gridlines {
+  position: absolute;
+  inset: 0 0 3rem;
+  border-block-end: 1px solid #a7b9c5;
+  border-inline-start: 1px solid #a7b9c5;
+  background: repeating-linear-gradient(
+    to bottom,
+    #dce3e7 0 1px,
+    transparent 1px 25%
+  );
+}
+.histogram-column {
+  z-index: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 3rem;
+  min-inline-size: 0;
+}
+.histogram-bin {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+}
+.histogram-bar {
+  inline-size: 82%;
+  background: #146a69;
+}
+.histogram-prior .histogram-bar {
+  background: #677e97;
+}
+.histogram-bin:is(:hover, :focus-visible) .histogram-bar {
+  filter: brightness(1.15);
+}
+.histogram-state {
+  padding: 5px 3px 0;
+  overflow: hidden;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.histogram-axis {
+  text-align: center;
+  font-weight: 600;
 }

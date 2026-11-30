@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { openExploration } from "./fixtures";
+import { openDiscreteFixture, openExploration } from "./fixtures";
 
 test("cantilever tutorial demonstrates bending failure and a mass-constrained design space", async ({
   page,
@@ -474,6 +474,13 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
   const heatmap = page.locator(".joint-heatmap");
   await expect(heatmap.getByRole("button")).toHaveCount(100);
   await expect(heatmap).toBeInViewport({ ratio: 1 });
+  const firstCell = heatmap.locator('[data-cell="0-0"]');
+  const lastCell = heatmap.locator('[data-cell="9-9"]');
+  const firstBounds = (await firstCell.boundingBox())!;
+  const lastBounds = (await lastCell.boundingBox())!;
+  expect(firstBounds.width).toBeCloseTo(firstBounds.height, 1);
+  expect(firstBounds.x).toBeLessThan(lastBounds.x);
+  expect(firstBounds.y).toBeGreaterThan(lastBounds.y);
   const scroll = page.locator(".heatmap-scroll");
   expect(await scroll.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
@@ -494,11 +501,42 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
   expect(svg.match(/data-cell=/g)).toHaveLength(100);
   expect(svg).toContain('width="180mm"');
   expect(svg).toContain("Response 9");
+  const squareExport = await page.evaluate((source) => {
+    const document = new DOMParser().parseFromString(source, "image/svg+xml");
+    const first = document.querySelector('[data-cell="0-0"]')!;
+    const last = document.querySelector('[data-cell="9-9"]')!;
+    return {
+      square: Array.from(document.querySelectorAll("[data-cell]")).every(
+        (cell) =>
+          Number(cell.getAttribute("width")) ===
+          Number(cell.getAttribute("height")),
+      ),
+      ascendingX:
+        Number(first.getAttribute("x")) < Number(last.getAttribute("x")),
+      ascendingY:
+        Number(first.getAttribute("y")) > Number(last.getAttribute("y")),
+    };
+  }, svg);
+  expect(squareExport).toEqual({
+    square: true,
+    ascendingX: true,
+    ascendingY: true,
+  });
   await figure.getByRole("button", { name: "Close", exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const narrowBounds = (await firstCell.boundingBox())!;
+  expect(narrowBounds.width).toBeLessThan(firstBounds.width);
+  expect(narrowBounds.width).toBeCloseTo(narrowBounds.height, 1);
+  expect(await scroll.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
   await heatmap.locator('[data-cell="0-0"]').focus();
   await page.keyboard.press("ArrowRight");
   await expect(heatmap.locator('[data-cell="0-1"]')).toBeFocused();
   await expect(page.locator(".heatmap-detail")).toContainText("10.000%");
+  await page.keyboard.press("ArrowUp");
+  await expect(heatmap.locator('[data-cell="1-1"]')).toBeFocused();
   await page.getByLabel("Show values").check();
   await expect(heatmap.locator('[data-cell="9-9"]')).toHaveText("0.000%");
   await page.getByRole("button", { name: "Table", exact: true }).click();
@@ -659,4 +697,311 @@ test("groups exploration views and remembers the selected view", async ({
   await help.getByRole("button", { name: "Close tutorial" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(study).toBeInViewport({ ratio: 1 });
+});
+
+test("inspects, rotates, zooms and exports a three-target cube with a linked slice", async ({
+  page,
+}) => {
+  await page.goto(process.env.TEST_PATH || "/");
+  await openDiscreteFixture(page, (project) => {
+    project.queryGroups[0].targetIds = project.variables.map(({ id }) => id);
+  });
+  await openExploration(page, "States & training");
+  await page.getByRole("button", { name: "Train model", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Trained 3 CPTs");
+  await openExploration(page, "Queries");
+  await page.getByRole("button", { name: "Run selected query" }).click();
+  await page.getByRole("button", { name: "3D view" }).click();
+  const cube = page.getByRole("region", { name: "Rotatable probability cube" });
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
+  const point = cube.locator('[data-cube-cell="0"]');
+  const sidebar = page.getByRole("complementary", { name: "3D view controls" });
+  await expect(
+    page.getByRole("combobox", { name: "Rows", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("combobox", { name: "Columns", exact: true }),
+  ).toHaveCount(0);
+  await expect(sidebar.getByRole("heading", { name: "Axes" })).toBeVisible();
+  await expect(
+    sidebar.getByRole("heading", { name: "Joint probability" }),
+  ).toBeVisible();
+  const cubeBounds = (await cube.boundingBox())!;
+  expect((await sidebar.boundingBox())!.x).toBeGreaterThan(
+    cubeBounds.x + cubeBounds.width,
+  );
+  await point.hover();
+  const tooltip = cube.getByRole("tooltip");
+  await expect(tooltip).toContainText("X · Material");
+  await expect(tooltip).toContainText("Aluminium");
+  await expect(tooltip).toContainText("Y · Load");
+  await expect(tooltip).toContainText("High");
+  await expect(tooltip).toContainText("Z · Failure");
+  await expect(tooltip).toContainText("No");
+  await expect(tooltip).toContainText("6.250%");
+  const initial = await point.getAttribute("cx");
+  await cube.dispatchEvent("wheel", { deltaY: -120 });
+  await expect(sidebar.getByRole("slider", { name: "Zoom" })).not.toHaveValue(
+    "1",
+  );
+  await expect(point).not.toHaveAttribute("cx", initial!);
+  await expect(tooltip).toBeHidden();
+  await sidebar.getByRole("button", { name: "Reset view" }).click();
+  await expect(point).toHaveAttribute("cx", initial!);
+  await cube.press("+");
+  await expect(sidebar.getByRole("slider", { name: "Zoom" })).toHaveValue(
+    "1.1",
+  );
+  const start = await point.getAttribute("cx");
+  await cube.press("ArrowRight");
+  await expect(point).not.toHaveAttribute("cx", start!);
+  const beforeDrag = await point.getAttribute("cx");
+  await cube.scrollIntoViewIfNeeded();
+  const bounds = (await cube.boundingBox())!;
+  const y = Math.min(bounds.y + 120, page.viewportSize()!.height - 100);
+  await page.mouse.move(bounds.x + 200, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 260, y + 20);
+  await page.mouse.up();
+  await expect(point).not.toHaveAttribute("cx", beforeDrag!);
+  const rotated = await point.getAttribute("cx");
+
+  const normal = sidebar.getByRole("combobox", { name: "Slice normal" });
+  const slice = sidebar.getByRole("combobox", { name: "Slice value" });
+  const sliceOnly = sidebar.getByRole("checkbox", {
+    name: "Show selected slice only",
+  });
+  const plane = cube.locator("[data-cube-slice]");
+  const defaultPlane = await plane.getAttribute("points");
+  await normal.selectOption({ label: "X · Material" });
+  await slice.selectOption({ label: "Steel" });
+  await sliceOnly.check();
+  await expect(plane).not.toHaveAttribute("points", defaultPlane!);
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  await expect(point).toHaveCount(0);
+  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(1);
+  await page.getByRole("button", { name: "Diagram", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Material", exact: true }),
+  ).toHaveValue("1");
+  await page.getByRole("button", { name: "3D view" }).click();
+  await expect(normal).toHaveValue("0");
+  await normal.selectOption({ label: "Y · Load" });
+  await slice.selectOption({ label: "Low" });
+  await expect(cube.locator('[data-cube-cell="4"]')).toHaveCount(1);
+  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(0);
+  await normal.selectOption({ label: "Z · Failure" });
+  await slice.selectOption({ label: "Yes" });
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  const exportedX = await cube
+    .locator('[data-cube-cell="1"]')
+    .getAttribute("cx");
+  await page
+    .getByRole("button", { name: "Export figure", exact: true })
+    .click();
+  const figure = page.getByRole("dialog", { name: "Export query figure" });
+  const download = page.waitForEvent("download");
+  await figure.getByRole("button", { name: "Download SVG" }).click();
+  const svg = await readFile((await (await download).path())!, "utf8");
+  expect(svg).toContain("3D joint probability cube");
+  expect(svg).toContain("Failure = Yes");
+  expect(svg).toContain(`data-cube-cell="1" cx="${exportedX}"`);
+  expect(svg.match(/data-cube-cell=/g)).toHaveLength(4);
+  await figure
+    .getByRole("combobox", { name: "Figure format" })
+    .selectOption("png");
+  const pngDownload = page.waitForEvent("download");
+  await figure.getByRole("button", { name: "Download PNG" }).click();
+  expect(
+    (await readFile((await (await pngDownload).path())!))
+      .subarray(1, 4)
+      .toString(),
+  ).toBe("PNG");
+  await figure.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Diagram", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Failure", exact: true }),
+  ).toHaveValue("1");
+  await expect(page.locator(".joint-heatmap [data-cell]")).toHaveCount(4);
+  await page.getByRole("button", { name: "3D view" }).click();
+  await page
+    .getByRole("checkbox", { name: "Show selected slice only" })
+    .uncheck();
+  await expect(point).toHaveAttribute("cx", rotated!);
+});
+
+test("shows and exports 1D and 2D marginals under the original query evidence", async ({
+  page,
+}) => {
+  await page.goto(process.env.TEST_PATH || "/");
+  await openDiscreteFixture(page, (project) => {
+    const [load, material, failure] = project.variables;
+    const query = project.queryGroups[0];
+    query.name = "Three targets";
+    query.targetIds = [load.id, material.id, failure.id];
+    query.evidence = { [failure.id]: failure.states.indexOf("Yes") };
+    project.queryGroups.push({
+      ...query,
+      id: crypto.randomUUID(),
+      name: "Two targets",
+      targetIds: [load.id, material.id],
+    });
+  });
+  await openExploration(page, "States & training");
+  await page.getByRole("button", { name: "Train model", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Trained 3 CPTs");
+  await openExploration(page, "Queries");
+  await page
+    .getByRole("button", { name: "Run all queries", exact: true })
+    .click();
+  const result = page.getByRole("region", {
+    name: "Query results",
+    exact: true,
+  });
+  const heatmap = result.locator(".joint-heatmap");
+  const highAluminium = heatmap.locator('[data-cell="0-0"]');
+  await expect(highAluminium).toHaveAttribute("title", "0.000%");
+  await result.getByRole("button", { name: "2D marginal" }).click();
+  await expect(result.getByText("Summed across Failure.")).toBeVisible();
+  await expect(
+    result.getByRole("combobox", { name: "Failure", exact: true }),
+  ).toHaveCount(0);
+  await expect(highAluminium).toHaveAttribute("title", "37.500%");
+  await expect(result.getByLabel("Marginal probability scale")).toContainText(
+    "37.500%",
+  );
+
+  async function exportSvg(distribution?: "prior" | "posterior") {
+    await result
+      .getByRole("button", { name: "Export figure", exact: true })
+      .click();
+    const figure = page.getByRole("dialog", { name: "Export query figure" });
+    if (distribution) {
+      const choice = figure.getByRole("combobox", { name: "Distribution" });
+      await expect(choice).toHaveValue("posterior");
+      await choice.selectOption(distribution);
+    }
+    const download = page.waitForEvent("download");
+    await figure.getByRole("button", { name: "Download SVG" }).click();
+    const svg = await readFile((await (await download).path())!, "utf8");
+    await figure.getByRole("button", { name: "Close", exact: true }).click();
+    return svg;
+  }
+
+  const pair = await exportSvg();
+  expect(pair).toContain("P ( Load, Material | Failure = Yes )");
+  expect(pair).toContain("Marginal probability heatmap");
+  const axisLayout = await page.evaluate((source) => {
+    const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+    const vertical = svg.querySelector('[data-axis-title="vertical"]')!;
+    const horizontal = svg.querySelector('[data-axis-title="horizontal"]')!;
+    const bottomLeft = svg.querySelector('[data-cell="0-0"]')!;
+    const bottom =
+      Number(bottomLeft.getAttribute("y")) +
+      Number(bottomLeft.getAttribute("height"));
+    return {
+      vertical: vertical.textContent,
+      rotation: vertical.getAttribute("transform"),
+      horizontal: horizontal.textContent,
+      below: Number(horizontal.getAttribute("y")) > bottom,
+    };
+  }, pair);
+  expect(axisLayout).toEqual({
+    vertical: "Load",
+    rotation: expect.stringContaining("rotate(-90)"),
+    horizontal: "Material",
+    below: true,
+  });
+
+  await result.getByRole("button", { name: "1D marginal" }).click();
+  await result
+    .getByRole("combobox", { name: "Marginal variable" })
+    .selectOption({ label: "Load" });
+  const controls = result.getByRole("group", { name: "Figure controls" });
+  const showPrior = controls.getByRole("checkbox", { name: "Show prior" });
+  await expect(showPrior).not.toBeChecked();
+  const histogram = result.getByRole("figure", {
+    name: "Posterior probability histogram",
+  });
+  await expect(
+    histogram.getByRole("img", { name: "High: 62.500%" }),
+  ).toBeVisible();
+  const height = (await histogram.boundingBox())!.height;
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({
+    width: viewport.width,
+    height: viewport.height + 180,
+  });
+  await expect
+    .poll(async () => (await histogram.boundingBox())!.height)
+    .toBeGreaterThan(height + 150);
+  const bars = await histogram
+    .locator(".histogram-bar")
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const bounds = element.getBoundingClientRect();
+        return { x: bounds.x, y: bounds.y, bottom: bounds.bottom };
+      }),
+    );
+  expect(bars[0].x).toBeLessThan(bars[1].x);
+  expect(bars[0].y).toBeLessThan(bars[1].y);
+  expect(bars[0].bottom).toBeCloseTo(bars[1].bottom, 1);
+  expect((await controls.boundingBox())!.y).toBeGreaterThan(bars[0].bottom);
+  await page.setViewportSize(viewport);
+
+  await showPrior.check();
+  await expect(
+    result
+      .getByRole("figure", { name: "Prior probability histogram" })
+      .getByRole("img", { name: "High: 50.000%" }),
+  ).toBeVisible();
+  const priorFromView = await exportSvg();
+  expect(priorFromView).toContain("P ( Load )");
+  expect(priorFromView).toContain("Prior probability by state");
+  await showPrior.uncheck();
+
+  const single = await exportSvg();
+  expect(single).toContain("P ( Load | Failure = Yes )");
+  expect(single).toContain("Posterior probability by state");
+  expect(single).toMatch(/data-axis-title="vertical"[^>]*rotate\(-90\)/);
+  expect(single).toMatch(/data-axis-title="horizontal"[^>]*><tspan[^>]*>Load/);
+  expect(single.match(/data-histogram-bar=/g)).toHaveLength(2);
+  const priorFromExport = await exportSvg("prior");
+  expect(priorFromExport).toBe(priorFromView);
+  await expect(showPrior).not.toBeChecked();
+
+  await controls
+    .getByRole("button", { name: "Export figure", exact: true })
+    .click();
+  const exportDialog = page.getByRole("dialog", {
+    name: "Export query figure",
+  });
+  await exportDialog
+    .getByRole("combobox", { name: "Distribution" })
+    .selectOption("prior");
+  await exportDialog
+    .getByRole("combobox", { name: "Figure format" })
+    .selectOption("png");
+  const pngDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Download PNG" }).click();
+  expect(
+    (await readFile((await (await pngDownload).path())!))
+      .subarray(1, 4)
+      .toString(),
+  ).toBe("PNG");
+  await exportDialog
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+
+  await page
+    .locator("#results-panel")
+    .getByRole("combobox", { name: "Query", exact: true })
+    .selectOption({ label: "Two targets" });
+  await expect(result.getByRole("button", { name: "2D marginal" })).toHaveCount(
+    0,
+  );
+  await result.getByRole("button", { name: "1D marginal" }).click();
+  await expect(
+    histogram.getByRole("img", { name: "High: 62.500%" }),
+  ).toBeVisible();
 });

@@ -5,12 +5,14 @@ import {
   figurePalettes,
   renderQueryFigure,
   type FigurePalette,
+  type HistogramDistribution,
   type QueryFigureData,
 } from "./query-figure";
 
 const props = defineProps<{
   data: QueryFigureData;
   caption: string;
+  priorCaption?: string;
   heatmapPalette: FigurePalette;
   digits: number;
 }>();
@@ -22,12 +24,21 @@ const dpi = ref(300);
 const captionMode = ref<"query" | "custom" | "none">("query");
 const customCaption = ref("");
 const palette = ref<FigurePalette>("teal");
+const distribution = ref<HistogramDistribution>("posterior");
+const exportData = computed(() =>
+  props.data.kind === "histogram"
+    ? { ...props.data, distribution: distribution.value }
+    : props.data,
+);
 const hiddenSlices = ref<string[]>([]);
 const slice = computed(() =>
   props.data.kind === "heatmap" ? props.data.slice : [],
 );
 const caption = computed(() => {
-  if (captionMode.value === "query") return props.caption;
+  if (captionMode.value === "query")
+    return props.data.kind === "histogram" && distribution.value === "prior"
+      ? (props.priorCaption ?? props.caption)
+      : props.caption;
   if (captionMode.value === "custom") return customCaption.value.trim();
   return "";
 });
@@ -46,10 +57,12 @@ const validWidth = computed(
 );
 const figure = computed(() =>
   open.value && validWidth.value
-    ? renderQueryFigure(props.data, widthMm.value, {
+    ? renderQueryFigure(exportData.value, widthMm.value, {
         caption: caption.value,
         palette:
-          props.data.kind === "heatmap" ? props.heatmapPalette : palette.value,
+          props.data.kind === "bars" || props.data.kind === "histogram"
+            ? palette.value
+            : props.heatmapPalette,
         digits: props.digits,
         hiddenSlices: hiddenSlices.value,
       })
@@ -76,6 +89,8 @@ const pngTooLarge = computed(
 );
 
 function show() {
+  if (props.data.kind === "histogram")
+    distribution.value = props.data.distribution;
   error.value = "";
   open.value = true;
   dialog.value?.showModal();
@@ -85,7 +100,11 @@ async function save() {
   const image = figure.value;
   if (!image || pngTooLarge.value || busy.value) return;
   const filename =
-    props.data.kind === "heatmap" ? "query-heatmap" : "query-probabilities";
+    props.data.kind === "heatmap"
+      ? "query-heatmap"
+      : props.data.kind === "cube"
+        ? "query-probability-cube"
+        : "query-probabilities";
   error.value = "";
   if (format.value === "svg") {
     download(filename + ".svg", image.svg, "image/svg+xml");
@@ -144,7 +163,17 @@ async function save() {
               <option :value="600">600 dpi</option>
             </select>
           </label>
-          <label v-if="data.kind === 'bars'" class="field">
+          <label v-if="data.kind === 'histogram'" class="field">
+            Distribution
+            <select v-model="distribution">
+              <option value="posterior">Posterior</option>
+              <option value="prior">Prior</option>
+            </select>
+          </label>
+          <label
+            v-if="data.kind === 'bars' || data.kind === 'histogram'"
+            class="field"
+          >
             Colour scheme
             <select v-model="palette">
               <option

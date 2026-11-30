@@ -30,9 +30,11 @@ The graph factorises the joint distribution as `P(x) = Πᵢ P(xᵢ | parentsᵢ
 
 Evidence can select one state, unite several states of one variable, or apply a numeric threshold. Separate variable predicates combine by intersection. A discretised inequality must resolve to a union of complete bins. Strict greater-than and inclusive less-than advance to the next representable floating-point number where needed. Boundary cases that cover all or none of the support are handled directly. Add an exact cut and retrain if a threshold splits a bin. Set evidence becomes a temporary deterministic indicator in the engine. Evidence with zero probability produces a query error.
 
-jsAGrum computes node marginals. The engine constructs joint probabilities using conditioning and the chain rule. In an array indexed by target order, the last axis changes fastest. A heatmap fixes each remaining axis at the selected state. Its colour scale uses the largest cell in the full distribution. Independent query jobs each use their own evidence against one network snapshot. An invalid or impossible query can fail while the others complete.
+jsAGrum computes node marginals. The engine constructs joint probabilities using conditioning and the chain rule. In an array indexed by target order, the last axis changes fastest. A heatmap slice fixes each remaining axis at the selected state. Its colour scale uses the largest cell in the full distribution. Independent query jobs each use their own evidence against one network snapshot. An invalid or impossible query can fail while the others complete.
 
 ## Results and exports
+
+The marginal views sum the stored query probabilities across every state of the omitted targets. If X denotes the retained targets, Z the omitted targets, and e the original query evidence, the displayed posterior is `P(X = x | e) = Σ_z P(X = x, Z = z | e)`. The same sum on the stored prior gives the prior bars in the 1D view. For a fixed pair of states with posterior masses 0.10 and 0.15 across two states of Z, the marginal heatmap cell is 0.25. The 2D marginal uses the largest cell in its summed grid as the colour-scale maximum.
 
 Decimal places control on-screen probability labels and figure labels. Sorting, cell masses, sampling, and machine-readable exports use the original values. The selected palette and global colour scale are shared by the on-screen heatmap and its SVG/PNG. Graph export uses a local Graphviz worker and honours connection direction and evidence/target colours.
 
