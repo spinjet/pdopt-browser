@@ -51,6 +51,7 @@ const showsHeatmap = computed(
 const rotation = ref({ ...defaultCubeRotation });
 const zoom = ref(1);
 const sliceOnly = ref(false);
+const thresholdPercentOfMax = ref(0);
 const rowAxis = ref(0),
   columnAxis = ref(1);
 const sliceStates = ref<number[]>([]);
@@ -87,6 +88,7 @@ watch(
     rotation.value = { ...defaultCubeRotation };
     zoom.value = 1;
     sliceOnly.value = false;
+    thresholdPercentOfMax.value = 0;
     rowAxis.value = 0;
     columnAxis.value = 1;
     sliceStates.value = props.result.shape.map(() => 0);
@@ -252,6 +254,7 @@ const cubeFigure = computed<CubeFigure>(() => {
     shape: props.result.shape,
     probabilities: props.result.posterior,
     max: max.value,
+    minProbability: max.value * (thresholdPercentOfMax.value / 100),
     normal: cubeAxisOrder.indexOf(depthAxis as 0 | 1 | 2) as CubeNormal,
     sliceIndex: sliceStates.value[depthAxis],
     sliceOnly: sliceOnly.value,
@@ -488,6 +491,7 @@ const figure = computed<QueryFigureData>(() => {
         v-model:rotation="rotation"
         v-model:zoom="zoom"
         v-model:slice-only="sliceOnly"
+        v-model:threshold-percent-of-max="thresholdPercentOfMax"
         :data="cubeFigure"
         @normal="setCubeNormal"
         @slice="sliceStates[sliceAxes[0].index] = $event"
