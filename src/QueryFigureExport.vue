@@ -49,7 +49,7 @@ const figure = computed(() =>
     ? renderQueryFigure(props.data, widthMm.value, {
         caption: caption.value,
         palette:
-          props.data.kind === "heatmap" ? props.heatmapPalette : palette.value,
+          props.data.kind === "bars" ? palette.value : props.heatmapPalette,
         digits: props.digits,
         hiddenSlices: hiddenSlices.value,
       })
@@ -85,7 +85,11 @@ async function save() {
   const image = figure.value;
   if (!image || pngTooLarge.value || busy.value) return;
   const filename =
-    props.data.kind === "heatmap" ? "query-heatmap" : "query-probabilities";
+    props.data.kind === "heatmap"
+      ? "query-heatmap"
+      : props.data.kind === "cube"
+        ? "query-probability-cube"
+        : "query-probabilities";
   error.value = "";
   if (format.value === "svg") {
     download(filename + ".svg", image.svg, "image/svg+xml");

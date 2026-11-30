@@ -1,6 +1,8 @@
 import { contrastText, rgbFromHex } from "./colors";
+import { cubeScene, type CubeFigure } from "./query-cube";
 
 export type QueryFigureData =
+  | CubeFigure
   | {
       kind: "bars";
       axis: string;
@@ -132,16 +134,120 @@ function label(lines: string[], x: number, y: number, attributes = "") {
     .join("")}</text>`;
 }
 
+interface FigureOptions {
+  caption: string;
+  palette: FigurePalette;
+  hiddenSlices: string[];
+  digits?: number;
+}
+
+function renderCubeFigure(
+  data: CubeFigure,
+  widthMm: number,
+  options: FigureOptions,
+) {
+  const width = 640;
+  const x = 22;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (ctx) ctx.font = `${fontSize}px ${font}`;
+  const measure = (text: string) =>
+    ctx?.measureText(text).width ?? text.length * 8;
+  const elements: string[] = [];
+  let y = padding + fontSize;
+  function heading(value: string, bold = false) {
+    const lines = wrapLabel(value, width - 2 * x, measure);
+    elements.push(label(lines, x, y, bold ? 'font-weight="bold"' : ""));
+    y += lines.length * lineHeight + 7;
+  }
+  if (options.caption) heading(options.caption);
+  const depth = data.axes[2];
+  const sliceLabel = `${depth.label} = ${depth.states[data.sliceIndex]}`;
+  heading(
+    `${data.sliceOnly ? "Selected slice" : "Highlighted slice"} · ${sliceLabel}`,
+    true,
+  );
+  const scene = cubeScene(data, width / 2, y + 205);
+  const line = (
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    style: string,
+  ) =>
+    `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" ${style}/>`;
+  const plane = scene.plane
+    .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
+    .join(" ");
+  elements.push(
+    `<polygon data-cube-slice="" points="${plane}" fill="#dce8ef" fill-opacity="0.46" stroke="#708e9e" stroke-dasharray="4 3"/>`,
+  );
+  for (const [a, b] of scene.edges)
+    elements.push(line(a, b, 'stroke="#94a9b7" stroke-width="1.25"'));
+  const axisNames = ["X", "Y", "Z"];
+  const axisColours = ["#176080", "#32745e", "#895a37"];
+  for (const [i, end] of scene.axisEnds.entries()) {
+    elements.push(
+      line(scene.origin, end, `stroke="${axisColours[i]}" stroke-width="2.5"`),
+    );
+    elements.push(
+      label(
+        [axisNames[i]],
+        end.x + 5,
+        end.y - 5,
+        `fill="${axisColours[i]}" font-weight="bold"`,
+      ),
+    );
+  }
+  const colours = figurePalettes[options.palette];
+  const stops = colours.map(rgbFromHex);
+  const percent = (p: number) => probabilityPercent(p, options.digits);
+  for (const point of scene.points) {
+    const title = data.axes
+      .map((axis, i) => `${axis.label}: ${axis.states[point.states[i]]}`)
+      .join(" · ");
+    const rgb = paletteColor(
+      stops,
+      data.max ? point.probability / data.max : 0,
+    );
+    const outline = point.inSlice ? "#425968" : "#7e929f";
+    elements.push(
+      `<circle data-cube-cell="${point.index}" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${scene.radius}" fill="rgb(${rgb.join(",")})" stroke="${outline}" stroke-width="0.8" opacity="${point.inSlice ? 1 : 0.45}"><title>${escapeXml(title)} · ${percent(point.probability)}</title></circle>`,
+    );
+  }
+  y += 419;
+  for (const [i, axis] of data.axes.entries()) {
+    heading(
+      `${axisNames[i]} · ${axis.label} (${axis.states[0]} → ${axis.states.at(-1)})`,
+    );
+  }
+  heading("Joint probability");
+  const gradient = colours
+    .map(
+      (colour, i) =>
+        `<stop offset="${i / (colours.length - 1)}" stop-color="${colour}"/>`,
+    )
+    .join("");
+  const scaleWidth = 220;
+  elements.push(
+    `<defs><linearGradient id="cube-probability-scale">${gradient}</linearGradient></defs><rect data-colorbar="" x="${x}" y="${y - fontSize}" width="${scaleWidth}" height="9" fill="${data.max ? "url(#cube-probability-scale)" : colours[0]}"/>`,
+  );
+  elements.push(label([percent(0)], x, y + 11));
+  elements.push(
+    label([percent(data.max)], x + scaleWidth, y + 11, 'text-anchor="end"'),
+  );
+  const height = y + 25;
+  const heightMm = (widthMm * height) / width;
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img" aria-label="3D joint probability cube"><title>3D joint probability cube</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${elements.join("")}</g></svg>`,
+    heightMm,
+    textPoints: (((fontSize * widthMm) / width) * 72) / 25.4,
+  };
+}
+
 export function renderQueryFigure(
   data: QueryFigureData,
   widthMm: number,
-  options: {
-    caption: string;
-    palette: FigurePalette;
-    hiddenSlices: string[];
-    digits?: number;
-  },
+  options: FigureOptions,
 ) {
+  if (data.kind === "cube") return renderCubeFigure(data, widthMm, options);
   const percent = (p: number) => probabilityPercent(p, options.digits);
   const ctx = document.createElement("canvas").getContext("2d");
   if (ctx) ctx.font = `${fontSize}px ${font}`;
@@ -171,8 +277,11 @@ export function renderQueryFigure(
         ...columns.map((lines) => lines.length * lineHeight + 8),
       )
     : cellWidth;
-  const plotWidth =
-    data.kind === "bars" ? 340 : Math.max(245, columns.length * colSpace);
+  const squareSize = Math.max(
+    colSpace,
+    ...rows.map((lines) => lines.length * lineHeight + 8),
+  );
+  const plotWidth = data.kind === "bars" ? 340 : columns.length * squareSize;
   const scaleTitle = "Joint probability";
   const scaleX = x + plotWidth + 18;
   const scaleWidth =
@@ -198,9 +307,10 @@ export function renderQueryFigure(
       if (!options.hiddenSlices.includes(slice.id)) heading(slice.label);
     heading(data.rowAxis, true);
     const top = y;
-    const colWidth = plotWidth / data.columns.length;
-    for (const [i, lines] of rows.entries()) {
-      const rowHeight = Math.max(26, lines.length * lineHeight + 8);
+    const colWidth = squareSize;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const lines = rows[i];
+      const rowHeight = squareSize;
       const center = y + rowHeight / 2 + fontSize / 3;
       content.push(
         label(

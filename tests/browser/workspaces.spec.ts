@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { openExploration } from "./fixtures";
+import { openDiscreteFixture, openExploration } from "./fixtures";
 
 test("cantilever tutorial demonstrates bending failure and a mass-constrained design space", async ({
   page,
@@ -474,6 +474,13 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
   const heatmap = page.locator(".joint-heatmap");
   await expect(heatmap.getByRole("button")).toHaveCount(100);
   await expect(heatmap).toBeInViewport({ ratio: 1 });
+  const firstCell = heatmap.locator('[data-cell="0-0"]');
+  const lastCell = heatmap.locator('[data-cell="9-9"]');
+  const firstBounds = (await firstCell.boundingBox())!;
+  const lastBounds = (await lastCell.boundingBox())!;
+  expect(firstBounds.width).toBeCloseTo(firstBounds.height, 1);
+  expect(firstBounds.x).toBeLessThan(lastBounds.x);
+  expect(firstBounds.y).toBeGreaterThan(lastBounds.y);
   const scroll = page.locator(".heatmap-scroll");
   expect(await scroll.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
@@ -494,11 +501,42 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
   expect(svg.match(/data-cell=/g)).toHaveLength(100);
   expect(svg).toContain('width="180mm"');
   expect(svg).toContain("Response 9");
+  const squareExport = await page.evaluate((source) => {
+    const document = new DOMParser().parseFromString(source, "image/svg+xml");
+    const first = document.querySelector('[data-cell="0-0"]')!;
+    const last = document.querySelector('[data-cell="9-9"]')!;
+    return {
+      square: Array.from(document.querySelectorAll("[data-cell]")).every(
+        (cell) =>
+          Number(cell.getAttribute("width")) ===
+          Number(cell.getAttribute("height")),
+      ),
+      ascendingX:
+        Number(first.getAttribute("x")) < Number(last.getAttribute("x")),
+      ascendingY:
+        Number(first.getAttribute("y")) > Number(last.getAttribute("y")),
+    };
+  }, svg);
+  expect(squareExport).toEqual({
+    square: true,
+    ascendingX: true,
+    ascendingY: true,
+  });
   await figure.getByRole("button", { name: "Close", exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const narrowBounds = (await firstCell.boundingBox())!;
+  expect(narrowBounds.width).toBeLessThan(firstBounds.width);
+  expect(narrowBounds.width).toBeCloseTo(narrowBounds.height, 1);
+  expect(await scroll.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
   await heatmap.locator('[data-cell="0-0"]').focus();
   await page.keyboard.press("ArrowRight");
   await expect(heatmap.locator('[data-cell="0-1"]')).toBeFocused();
   await expect(page.locator(".heatmap-detail")).toContainText("10.000%");
+  await page.keyboard.press("ArrowUp");
+  await expect(heatmap.locator('[data-cell="1-1"]')).toBeFocused();
   await page.getByLabel("Show values").check();
   await expect(heatmap.locator('[data-cell="9-9"]')).toHaveText("0.000%");
   await page.getByRole("button", { name: "Table", exact: true }).click();
@@ -659,4 +697,78 @@ test("groups exploration views and remembers the selected view", async ({
   await help.getByRole("button", { name: "Close tutorial" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(study).toBeInViewport({ ratio: 1 });
+});
+
+test("rotates and exports a three-target probability cube with a linked slice", async ({
+  page,
+}) => {
+  await page.goto(process.env.TEST_PATH || "/");
+  await openDiscreteFixture(page, (project) => {
+    project.queryGroups[0].targetIds = project.variables.map(({ id }) => id);
+  });
+  await openExploration(page, "States & training");
+  await page.getByRole("button", { name: "Train model", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Trained 3 CPTs");
+  await openExploration(page, "Queries");
+  await page.getByRole("button", { name: "Run selected query" }).click();
+  await page.getByRole("button", { name: "3D view" }).click();
+  const cube = page.getByRole("region", { name: "Rotatable probability cube" });
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
+  const point = cube.locator('[data-cube-cell="0"]');
+  const start = await point.getAttribute("cx");
+  await cube.press("ArrowRight");
+  await expect(point).not.toHaveAttribute("cx", start!);
+  const beforeDrag = await point.getAttribute("cx");
+  await cube.scrollIntoViewIfNeeded();
+  const bounds = (await cube.boundingBox())!;
+  const y = Math.min(bounds.y + 120, page.viewportSize()!.height - 100);
+  await page.mouse.move(bounds.x + 200, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 260, y + 20);
+  await page.mouse.up();
+  await expect(point).not.toHaveAttribute("cx", beforeDrag!);
+  const rotated = await point.getAttribute("cx");
+
+  await page
+    .getByRole("combobox", { name: "Failure", exact: true })
+    .selectOption({ label: "Yes" });
+  await page
+    .getByRole("checkbox", { name: "Show selected slice only" })
+    .check();
+  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  const exportedX = await cube
+    .locator('[data-cube-cell="1"]')
+    .getAttribute("cx");
+  await page
+    .getByRole("button", { name: "Export figure", exact: true })
+    .click();
+  const figure = page.getByRole("dialog", { name: "Export query figure" });
+  const download = page.waitForEvent("download");
+  await figure.getByRole("button", { name: "Download SVG" }).click();
+  const svg = await readFile((await (await download).path())!, "utf8");
+  expect(svg).toContain("3D joint probability cube");
+  expect(svg).toContain("Failure = Yes");
+  expect(svg).toContain(`data-cube-cell="1" cx="${exportedX}"`);
+  expect(svg.match(/data-cube-cell=/g)).toHaveLength(4);
+  await figure
+    .getByRole("combobox", { name: "Figure format" })
+    .selectOption("png");
+  const pngDownload = page.waitForEvent("download");
+  await figure.getByRole("button", { name: "Download PNG" }).click();
+  expect(
+    (await readFile((await (await pngDownload).path())!))
+      .subarray(1, 4)
+      .toString(),
+  ).toBe("PNG");
+  await figure.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Diagram", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Failure", exact: true }),
+  ).toHaveValue("1");
+  await expect(page.locator(".joint-heatmap [data-cell]")).toHaveCount(4);
+  await page.getByRole("button", { name: "3D view" }).click();
+  await page
+    .getByRole("checkbox", { name: "Show selected slice only" })
+    .uncheck();
+  await expect(point).toHaveAttribute("cx", rotated!);
 });

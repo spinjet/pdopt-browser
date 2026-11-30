@@ -1289,19 +1289,8 @@ footer {
 .heatmap-result .heatmap-scroll {
   flex: 1;
   contain: size;
-  min-height: clamp(300px, 35dvh, 340px);
-}
-.heatmap-result .joint-heatmap {
-  height: 100%;
-}
-.heatmap-result .joint-heatmap td {
-  position: relative;
-  height: 26px;
-}
-.heatmap-result .joint-heatmap td button {
-  position: absolute;
-  inset: 0;
-  height: 100%;
+  container-type: inline-size;
+  min-height: 300px;
 }
 .figure-toolbar {
   display: flex;
@@ -1424,25 +1413,31 @@ footer {
   max-height: none;
 }
 .joint-heatmap {
+  --row-label-width: clamp(4.5rem, 23cqw, 10rem);
+  --cell-size: min(
+    calc((100cqw - var(--row-label-width)) / var(--heatmap-columns)),
+    max(20px, calc((var(--heatmap-height) - 42px) / var(--heatmap-rows)))
+  );
   table-layout: fixed;
-  width: 100%;
-  min-width: calc(
-    9rem + var(--heatmap-columns) * var(--heatmap-cell-width, 3.65rem)
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: calc(
+    var(--row-label-width) + var(--cell-size) * var(--heatmap-columns)
   );
 }
 .joint-heatmap :is(th, td) {
   padding: 0;
   min-width: 0;
-  border: 1px solid white;
+  border: 0;
+}
+.joint-heatmap .heatmap-row-axis {
+  inline-size: var(--row-label-width);
 }
 .joint-heatmap th {
   padding: 3px 5px;
   line-height: 1.2;
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
-}
-.joint-heatmap th:first-child {
-  width: 9rem;
 }
 .joint-heatmap th span {
   display: -webkit-box;
@@ -1451,11 +1446,19 @@ footer {
   overflow: hidden;
   white-space: normal;
 }
+.joint-heatmap tbody th {
+  padding-block: 0;
+}
+.joint-heatmap tbody th span {
+  max-block-size: var(--cell-size);
+}
 .joint-heatmap td button {
-  width: 100%;
-  min-height: 26px;
+  inline-size: 100%;
+  block-size: var(--cell-size);
   display: block;
-  border: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid white;
   border-radius: 2px;
   padding: 2px;
   font: inherit;
@@ -2179,4 +2182,31 @@ footer {
   .training-data-review {
     margin-inline: 12px;
   }
+}
+
+.query-cube {
+  inline-size: 100%;
+  margin-block-start: 8px;
+  border: 1px solid #dce3e7;
+  border-radius: 6px;
+  background: white;
+  cursor: grab;
+  touch-action: none;
+}
+.query-cube:active {
+  cursor: grabbing;
+}
+.query-cube svg {
+  display: block;
+  inline-size: min(100%, 680px);
+  block-size: auto;
+  margin-inline: auto;
+}
+.cube-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-start: 6px;
 }
