@@ -871,11 +871,16 @@ test("shows and exports 1D and 2D marginals under the original query evidence", 
     "37.500%",
   );
 
-  async function exportSvg() {
+  async function exportSvg(distribution?: "prior" | "posterior") {
     await result
       .getByRole("button", { name: "Export figure", exact: true })
       .click();
     const figure = page.getByRole("dialog", { name: "Export query figure" });
+    if (distribution) {
+      const choice = figure.getByRole("combobox", { name: "Distribution" });
+      await expect(choice).toHaveValue("posterior");
+      await choice.selectOption(distribution);
+    }
     const download = page.waitForEvent("download");
     await figure.getByRole("button", { name: "Download SVG" }).click();
     const svg = await readFile((await (await download).path())!, "utf8");
@@ -912,14 +917,81 @@ test("shows and exports 1D and 2D marginals under the original query evidence", 
   await result
     .getByRole("combobox", { name: "Marginal variable" })
     .selectOption({ label: "Load" });
-  const high = result.getByRole("row").filter({ hasText: "High" });
-  await expect(high.getByRole("cell")).toHaveText(["50.000%", "62.500%"]);
+  const controls = result.getByRole("group", { name: "Figure controls" });
+  const showPrior = controls.getByRole("checkbox", { name: "Show prior" });
+  await expect(showPrior).not.toBeChecked();
+  const histogram = result.getByRole("figure", {
+    name: "Posterior probability histogram",
+  });
+  await expect(
+    histogram.getByRole("img", { name: "High: 62.500%" }),
+  ).toBeVisible();
+  const height = (await histogram.boundingBox())!.height;
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({
+    width: viewport.width,
+    height: viewport.height + 180,
+  });
+  await expect
+    .poll(async () => (await histogram.boundingBox())!.height)
+    .toBeGreaterThan(height + 150);
+  const bars = await histogram
+    .locator(".histogram-bar")
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const bounds = element.getBoundingClientRect();
+        return { x: bounds.x, y: bounds.y, bottom: bounds.bottom };
+      }),
+    );
+  expect(bars[0].x).toBeLessThan(bars[1].x);
+  expect(bars[0].y).toBeLessThan(bars[1].y);
+  expect(bars[0].bottom).toBeCloseTo(bars[1].bottom, 1);
+  expect((await controls.boundingBox())!.y).toBeGreaterThan(bars[0].bottom);
+  await page.setViewportSize(viewport);
+
+  await showPrior.check();
+  await expect(
+    result
+      .getByRole("figure", { name: "Prior probability histogram" })
+      .getByRole("img", { name: "High: 50.000%" }),
+  ).toBeVisible();
+  const priorFromView = await exportSvg();
+  expect(priorFromView).toContain("P ( Load )");
+  expect(priorFromView).toContain("Prior probability by state");
+  await showPrior.uncheck();
+
   const single = await exportSvg();
   expect(single).toContain("P ( Load | Failure = Yes )");
+  expect(single).toContain("Posterior probability by state");
   expect(single).toMatch(/data-axis-title="vertical"[^>]*rotate\(-90\)/);
-  expect(single).toMatch(
-    /data-axis-title="horizontal"[^>]*><tspan[^>]*>Probability/,
-  );
+  expect(single).toMatch(/data-axis-title="horizontal"[^>]*><tspan[^>]*>Load/);
+  expect(single.match(/data-histogram-bar=/g)).toHaveLength(2);
+  const priorFromExport = await exportSvg("prior");
+  expect(priorFromExport).toBe(priorFromView);
+  await expect(showPrior).not.toBeChecked();
+
+  await controls
+    .getByRole("button", { name: "Export figure", exact: true })
+    .click();
+  const exportDialog = page.getByRole("dialog", {
+    name: "Export query figure",
+  });
+  await exportDialog
+    .getByRole("combobox", { name: "Distribution" })
+    .selectOption("prior");
+  await exportDialog
+    .getByRole("combobox", { name: "Figure format" })
+    .selectOption("png");
+  const pngDownload = page.waitForEvent("download");
+  await exportDialog.getByRole("button", { name: "Download PNG" }).click();
+  expect(
+    (await readFile((await (await pngDownload).path())!))
+      .subarray(1, 4)
+      .toString(),
+  ).toBe("PNG");
+  await exportDialog
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
 
   await page
     .locator("#results-panel")
@@ -929,5 +1001,7 @@ test("shows and exports 1D and 2D marginals under the original query evidence", 
     0,
   );
   await result.getByRole("button", { name: "1D marginal" }).click();
-  await expect(high.getByRole("cell")).toHaveText(["50.000%", "62.500%"]);
+  await expect(
+    histogram.getByRole("img", { name: "High: 62.500%" }),
+  ).toBeVisible();
 });

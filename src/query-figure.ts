@@ -7,12 +7,37 @@ import {
   type CubeFigure,
 } from "./query-cube";
 
+interface ProbabilityState {
+  label: string;
+  prior: number;
+  posterior: number;
+}
+
+export type HistogramDistribution = "prior" | "posterior";
+
+export interface ProbabilityHistogramData {
+  kind: "histogram";
+  axis: string;
+  states: ProbabilityState[];
+  distribution: HistogramDistribution;
+}
+
+export function histogramScale(states: ProbabilityState[]) {
+  const peak = Math.max(
+    ...states.map((state) => Math.max(state.prior, state.posterior)),
+  );
+  if (!peak) return 1;
+  const step = 10 ** Math.floor(Math.log10(peak)) / 4;
+  return Math.min(1, Math.ceil(peak / step) * step);
+}
+
 export type QueryFigureData =
   | CubeFigure
+  | ProbabilityHistogramData
   | {
       kind: "bars";
       axis: string;
-      states: { label: string; prior: number; posterior: number }[];
+      states: ProbabilityState[];
     }
   | {
       kind: "heatmap";
@@ -277,12 +302,103 @@ function renderCubeFigure(
   };
 }
 
+function renderHistogramFigure(
+  data: ProbabilityHistogramData,
+  widthMm: number,
+  options: FigureOptions,
+) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (ctx) ctx.font = `${fontSize}px ${font}`;
+  const measure = (text: string) =>
+    ctx?.measureText(text).width ?? text.length * 8;
+  const percent = (value: number) => probabilityPercent(value, options.digits);
+  const max = histogramScale(data.states);
+  const tickWidth = measure(percent(max));
+  const left = Math.ceil(padding + lineHeight + tickWidth + 12);
+  const plotWidth = Math.max(340, 52 * data.states.length);
+  const width = left + plotWidth + padding;
+  const band = plotWidth / data.states.length;
+  const probabilityTitle =
+    data.distribution === "prior"
+      ? "Prior probability"
+      : "Posterior probability";
+  const content: string[] = [];
+  let top = padding + fontSize;
+  if (options.caption) {
+    const lines = wrapLabel(options.caption, width - 2 * padding, measure);
+    content.push(label(lines, padding, top));
+    top += lines.length * lineHeight + 10;
+  }
+  const plotHeight = 245;
+  const bottom = top + plotHeight;
+  const stroke = "#ccd8df";
+  for (let i = 0; i <= 4; i++) {
+    const y = bottom - (plotHeight * i) / 4;
+    content.push(
+      `<path d="M${left - 4} ${y}H${left + plotWidth}" fill="none" stroke="${stroke}"/>`,
+    );
+    content.push(
+      label([percent((max * i) / 4)], left - 8, y + 4, 'text-anchor="end"'),
+    );
+  }
+  content.push(
+    `<path d="M${left} ${top}V${bottom}" fill="none" stroke="${stroke}"/>`,
+  );
+  const colors = figurePalettes[options.palette];
+  const fill =
+    options.palette === "teal"
+      ? data.distribution === "prior"
+        ? "#677e97"
+        : "#146a69"
+      : colors.at(-1)!;
+  const states = data.states.map(({ label }) =>
+    wrapLabel(label, band - 6, measure),
+  );
+  for (const [i, state] of data.states.entries()) {
+    const p = state[data.distribution];
+    const center = left + (i + 0.5) * band;
+    const barWidth = band * 0.82;
+    const height = (p / max) * plotHeight;
+    content.push(
+      `<rect data-histogram-bar="${i}" x="${center - barWidth / 2}" y="${bottom - height}" width="${barWidth}" height="${height}" fill="${fill}"><title>${escapeXml(state.label)} · ${percent(p)}</title></rect>`,
+    );
+    content.push(
+      label(states[i], center, bottom + lineHeight, 'text-anchor="middle"'),
+    );
+  }
+  const axisY =
+    bottom +
+    (Math.max(...states.map((lines) => lines.length)) + 2) * lineHeight;
+  const horizontal = wrapLabel(data.axis, plotWidth, measure);
+  content.push(
+    label(
+      horizontal,
+      left + plotWidth / 2,
+      axisY,
+      'data-axis-title="horizontal" font-weight="bold" text-anchor="middle"',
+    ),
+  );
+  content.push(
+    `<g data-axis-title="vertical" transform="translate(${padding},${(top + bottom) / 2}) rotate(-90)">${label([probabilityTitle], 0, 0, 'text-anchor="middle" font-weight="bold"')}</g>`,
+  );
+  const height = axisY + (horizontal.length - 1) * lineHeight + padding;
+  const heightMm = (widthMm * height) / width;
+  const title = `${probabilityTitle} by state`;
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img"><title>${title}</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${content.join("")}</g></svg>`,
+    heightMm,
+    textPoints: (((fontSize * widthMm) / width) * 72) / 25.4,
+  };
+}
+
 export function renderQueryFigure(
   data: QueryFigureData,
   widthMm: number,
   options: FigureOptions,
 ) {
   if (data.kind === "cube") return renderCubeFigure(data, widthMm, options);
+  if (data.kind === "histogram")
+    return renderHistogramFigure(data, widthMm, options);
   const percent = (p: number) => probabilityPercent(p, options.digits);
   const ctx = document.createElement("canvas").getContext("2d");
   if (ctx) ctx.font = `${fontSize}px ${font}`;

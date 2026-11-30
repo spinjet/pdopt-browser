@@ -4,6 +4,7 @@ import { stateLabel, type Project } from "./domain";
 import type { JointResult } from "./engine";
 import QueryFigureExport from "./QueryFigureExport.vue";
 import QueryCube from "./QueryCube.vue";
+import QueryHistogram from "./QueryHistogram.vue";
 import { marginalizeJoint } from "./query-marginal";
 import {
   cubeAxisOrder,
@@ -19,12 +20,13 @@ import {
   probabilityPercent,
   figurePalettes,
   type QueryFigureData,
+  type ProbabilityHistogramData,
 } from "./query-figure";
 const props = defineProps<{
   project: Project;
   result: JointResult;
   current: boolean;
-  formatCaption: (targetIds: string[]) => string;
+  formatCaption: (targetIds: string[], includeEvidence?: boolean) => string;
 }>();
 const emit = defineEmits<{
   palette: [NonNullable<Project["heatmapPalette"]>];
@@ -40,6 +42,7 @@ const presentation = ref<
   "diagram" | "cube" | "table" | "marginal1" | "marginal2"
 >("diagram");
 const marginalAxis = ref(0);
+const showPriorMarginal = ref(false);
 const showsHeatmap = computed(
   () =>
     presentation.value === "marginal2" ||
@@ -80,6 +83,7 @@ watch(
     )
       presentation.value = "diagram";
     marginalAxis.value = 0;
+    showPriorMarginal.value = false;
     rotation.value = { ...defaultCubeRotation };
     zoom.value = 1;
     sliceOnly.value = false;
@@ -274,6 +278,19 @@ const barFigure = computed<
     })),
   };
 });
+const histogram = computed<ProbabilityHistogramData | undefined>(() => {
+  if (presentation.value !== "marginal1" || !barFigure.value) return;
+  return {
+    ...barFigure.value,
+    kind: "histogram",
+    distribution: showPriorMarginal.value ? "prior" : "posterior",
+  };
+});
+const priorCaption = computed(() =>
+  histogram.value
+    ? props.formatCaption([variables.value[marginalAxis.value].id], false)
+    : undefined,
+);
 const figureCaption = computed(() => {
   const targetIds =
     presentation.value === "marginal1"
@@ -283,6 +300,7 @@ const figureCaption = computed(() => {
 });
 const figure = computed<QueryFigureData>(() => {
   if (presentation.value === "cube") return cubeFigure.value;
+  if (histogram.value) return histogram.value;
   if (barFigure.value) return barFigure.value;
   const rowLabels = labels(rowVariable.value);
   const columnLabels = labels(columnVariable.value);
@@ -313,6 +331,7 @@ const figure = computed<QueryFigureData>(() => {
     :class="{
       'stale-results': !current,
       'heatmap-result': showsHeatmap,
+      'histogram-result': !!histogram,
     }"
   >
     <p v-if="!current" class="outdated-label">
@@ -360,21 +379,8 @@ const figure = computed<QueryFigureData>(() => {
         Export table CSV
       </button>
     </div>
-    <template v-if="barFigure">
-      <div v-if="presentation === 'marginal1'" class="heatmap-toolbar">
-        <label
-          >Marginal variable
-          <select v-model.number="marginalAxis">
-            <option
-              v-for="(variable, index) in variables"
-              :key="variable.id"
-              :value="index"
-            >
-              {{ variable.label }}
-            </option>
-          </select>
-        </label>
-      </div>
+    <QueryHistogram v-if="histogram" :data="histogram" :digits="digits" />
+    <template v-else-if="barFigure">
       <div v-if="presentation !== 'table'" class="chart-legend">
         <span class="prior-key"></span>Prior
         <span class="posterior-key"></span>Posterior
@@ -594,6 +600,7 @@ const figure = computed<QueryFigureData>(() => {
         v-if="presentation !== 'table'"
         :data="figure"
         :caption="figureCaption"
+        :prior-caption="priorCaption"
         :heatmap-palette="palette"
         :digits="digits"
       />
@@ -616,6 +623,24 @@ const figure = computed<QueryFigureData>(() => {
           "
         />
       </label>
+      <template v-if="histogram">
+        <label class="result-inline"
+          >Marginal variable
+          <select v-model.number="marginalAxis">
+            <option
+              v-for="(variable, index) in variables"
+              :key="variable.id"
+              :value="index"
+            >
+              {{ variable.label }}
+            </option>
+          </select>
+        </label>
+        <label class="check"
+          ><input type="checkbox" v-model="showPriorMarginal" />Show
+          prior</label
+        >
+      </template>
       <template v-if="showsHeatmap || presentation === 'cube'">
         <label v-if="showsHeatmap" class="check"
           ><input type="checkbox" v-model="showValues" />Show values</label
