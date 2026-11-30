@@ -504,7 +504,7 @@ function exportGroup() {
           :key="completedGroup.id"
           :project="resultProject"
           :result="result"
-          :caption="probabilityNotation(resultProject, result.targetIds)"
+          :format-caption="(ids) => probabilityNotation(resultProject, ids)"
           :current="st.current"
           @palette="
             (value) => {

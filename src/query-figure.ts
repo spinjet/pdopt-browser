@@ -24,6 +24,7 @@ export type QueryFigureData =
       max: number;
       slice: { id: string; label: string }[];
       showValues: boolean;
+      marginal?: boolean;
     };
 
 // Selected stops from the Matplotlib colormaps, interpolated in sRGB.
@@ -293,7 +294,6 @@ export function renderQueryFigure(
     Math.min(180, Math.ceil(Math.max(...labels.map(measure)))),
   );
   const rows = labels.map((s) => wrapLabel(s, rowLabelWidth, measure));
-  const x = padding + rowLabelWidth + 12;
   const cellWidth =
     data.kind === "heatmap" && data.showValues
       ? Math.max(67, measure(percent(data.max)) + 12)
@@ -316,7 +316,24 @@ export function renderQueryFigure(
     ...rows.map((lines) => lines.length * lineHeight + 8),
   );
   const plotWidth = data.kind === "bars" ? 340 : columns.length * squareSize;
-  const scaleTitle = "Joint probability";
+  const plotHeight =
+    data.kind === "heatmap"
+      ? rows.length * squareSize
+      : rows.reduce(
+          (height, lines) =>
+            height + Math.max(30, lines.length * lineHeight + 8),
+          0,
+        );
+  const verticalTitle = wrapLabel(
+    data.kind === "heatmap" ? data.rowAxis : data.axis,
+    Math.max(plotHeight, 60),
+    measure,
+  );
+  const x = padding + verticalTitle.length * lineHeight + rowLabelWidth + 12;
+  const scaleTitle =
+    data.kind === "heatmap" && data.marginal
+      ? "Marginal probability"
+      : "Joint probability";
   const scaleX = x + plotWidth + 18;
   const scaleWidth =
     data.kind === "heatmap"
@@ -330,16 +347,33 @@ export function renderQueryFigure(
   const stops = colors.map(rgbFromHex);
   const content: string[] = [];
   let y = padding + fontSize;
-  function heading(value: string, bold = false) {
+  function heading(value: string) {
     const lines = wrapLabel(value, width - 2 * padding - 12, measure);
-    content.push(label(lines, padding, y, bold ? 'font-weight="bold"' : ""));
+    content.push(label(lines, padding, y));
     y += lines.length * lineHeight + 8;
+  }
+  function drawVerticalTitle(top: number, bottom: number) {
+    const offset = ((verticalTitle.length - 1) * lineHeight) / 2;
+    content.push(
+      `<g data-axis-title="vertical" transform="translate(${padding + offset},${(top + bottom) / 2}) rotate(-90)">${label(verticalTitle, 0, -offset, 'text-anchor="middle" font-weight="bold"')}</g>`,
+    );
+  }
+  function drawHorizontalTitle(title: string) {
+    const lines = wrapLabel(title, plotWidth, measure);
+    content.push(
+      label(
+        lines,
+        x + plotWidth / 2,
+        y,
+        'data-axis-title="horizontal" text-anchor="middle" font-weight="bold"',
+      ),
+    );
+    y += (lines.length - 1) * lineHeight;
   }
   if (options.caption) heading(options.caption);
   if (data.kind === "heatmap") {
     for (const slice of data.slice)
       if (!options.hiddenSlices.includes(slice.id)) heading(slice.label);
-    heading(data.rowAxis, true);
     const top = y;
     const colWidth = squareSize;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -373,6 +407,7 @@ export function renderQueryFigure(
       y += rowHeight;
     }
     const bottom = y;
+    drawVerticalTitle(top, bottom);
     const gradient = colors
       .map(
         (color, i) =>
@@ -415,9 +450,8 @@ export function renderQueryFigure(
         );
       y += 36;
     }
-    heading(data.columnAxis, true);
+    drawHorizontalTitle(data.columnAxis);
   } else {
-    heading(data.axis, true);
     const series = [
       {
         name: "Prior",
@@ -469,14 +503,13 @@ export function renderQueryFigure(
       );
     }
     content.push(...bars);
-    content.push(
-      label(["Probability"], x + plotWidth / 2, y + 39, 'text-anchor="middle"'),
-    );
+    drawVerticalTitle(top, y);
     y += 39;
+    drawHorizontalTitle("Probability");
   }
   const height = y + padding;
   const heightMm = (widthMm * height) / width;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img"><title>${data.kind === "heatmap" ? "Joint probability heatmap" : "Prior and posterior probabilities by state"}</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${content.join("")}</g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img"><title>${data.kind === "heatmap" ? `${scaleTitle} heatmap` : "Prior and posterior probabilities by state"}</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${content.join("")}</g></svg>`;
   return {
     svg,
     heightMm,

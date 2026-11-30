@@ -7,3 +7,5 @@ Heatmap cells remain square as the plot resizes. The horizontal axis runs from t
 For a three-target query, open **3D view** and drag the cube or focus it and use the arrow keys. Scroll over the plot, use **+** and **−**, or adjust the **Zoom** slider. Hover over a dot to read its three state values and joint probability. The axes and probability scale are in the side panel.
 
 Use **Slice normal** to select the axis perpendicular to the plane and **Slice value** to pick a state along it. **Show selected slice only** hides points outside the plane. Switch to **Diagram** to inspect the same slice in 2D. **Export figure** saves the current rotation, zoom and slice as SVG or PNG.
+
+Use **1D marginal** to show prior and posterior bars for one target, or **2D marginal** to show a heatmap for a pair from a query with three or more targets. A marginal sums over every state of each omitted target under the original query evidence. A slice shows only the combinations at its selected state. The marginal heatmap uses its own probability scale, and **Export figure** saves the displayed marginal.

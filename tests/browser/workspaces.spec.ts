@@ -829,3 +829,105 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
     .uncheck();
   await expect(point).toHaveAttribute("cx", rotated!);
 });
+
+test("shows and exports 1D and 2D marginals under the original query evidence", async ({
+  page,
+}) => {
+  await page.goto(process.env.TEST_PATH || "/");
+  await openDiscreteFixture(page, (project) => {
+    const [load, material, failure] = project.variables;
+    const query = project.queryGroups[0];
+    query.name = "Three targets";
+    query.targetIds = [load.id, material.id, failure.id];
+    query.evidence = { [failure.id]: failure.states.indexOf("Yes") };
+    project.queryGroups.push({
+      ...query,
+      id: crypto.randomUUID(),
+      name: "Two targets",
+      targetIds: [load.id, material.id],
+    });
+  });
+  await openExploration(page, "States & training");
+  await page.getByRole("button", { name: "Train model", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Trained 3 CPTs");
+  await openExploration(page, "Queries");
+  await page
+    .getByRole("button", { name: "Run all queries", exact: true })
+    .click();
+  const result = page.getByRole("region", {
+    name: "Query results",
+    exact: true,
+  });
+  const heatmap = result.locator(".joint-heatmap");
+  const highAluminium = heatmap.locator('[data-cell="0-0"]');
+  await expect(highAluminium).toHaveAttribute("title", "0.000%");
+  await result.getByRole("button", { name: "2D marginal" }).click();
+  await expect(result.getByText("Summed across Failure.")).toBeVisible();
+  await expect(
+    result.getByRole("combobox", { name: "Failure", exact: true }),
+  ).toHaveCount(0);
+  await expect(highAluminium).toHaveAttribute("title", "37.500%");
+  await expect(result.getByLabel("Marginal probability scale")).toContainText(
+    "37.500%",
+  );
+
+  async function exportSvg() {
+    await result
+      .getByRole("button", { name: "Export figure", exact: true })
+      .click();
+    const figure = page.getByRole("dialog", { name: "Export query figure" });
+    const download = page.waitForEvent("download");
+    await figure.getByRole("button", { name: "Download SVG" }).click();
+    const svg = await readFile((await (await download).path())!, "utf8");
+    await figure.getByRole("button", { name: "Close", exact: true }).click();
+    return svg;
+  }
+
+  const pair = await exportSvg();
+  expect(pair).toContain("P ( Load, Material | Failure = Yes )");
+  expect(pair).toContain("Marginal probability heatmap");
+  const axisLayout = await page.evaluate((source) => {
+    const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+    const vertical = svg.querySelector('[data-axis-title="vertical"]')!;
+    const horizontal = svg.querySelector('[data-axis-title="horizontal"]')!;
+    const bottomLeft = svg.querySelector('[data-cell="0-0"]')!;
+    const bottom =
+      Number(bottomLeft.getAttribute("y")) +
+      Number(bottomLeft.getAttribute("height"));
+    return {
+      vertical: vertical.textContent,
+      rotation: vertical.getAttribute("transform"),
+      horizontal: horizontal.textContent,
+      below: Number(horizontal.getAttribute("y")) > bottom,
+    };
+  }, pair);
+  expect(axisLayout).toEqual({
+    vertical: "Load",
+    rotation: expect.stringContaining("rotate(-90)"),
+    horizontal: "Material",
+    below: true,
+  });
+
+  await result.getByRole("button", { name: "1D marginal" }).click();
+  await result
+    .getByRole("combobox", { name: "Marginal variable" })
+    .selectOption({ label: "Load" });
+  const high = result.getByRole("row").filter({ hasText: "High" });
+  await expect(high.getByRole("cell")).toHaveText(["50.000%", "62.500%"]);
+  const single = await exportSvg();
+  expect(single).toContain("P ( Load | Failure = Yes )");
+  expect(single).toMatch(/data-axis-title="vertical"[^>]*rotate\(-90\)/);
+  expect(single).toMatch(
+    /data-axis-title="horizontal"[^>]*><tspan[^>]*>Probability/,
+  );
+
+  await page
+    .locator("#results-panel")
+    .getByRole("combobox", { name: "Query", exact: true })
+    .selectOption({ label: "Two targets" });
+  await expect(result.getByRole("button", { name: "2D marginal" })).toHaveCount(
+    0,
+  );
+  await result.getByRole("button", { name: "1D marginal" }).click();
+  await expect(high.getByRole("cell")).toHaveText(["50.000%", "62.500%"]);
+});
