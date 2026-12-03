@@ -6,6 +6,7 @@ import beamDiagram from "../doc/help/cantilever-beam.svg";
 const props = defineProps<{
   tab:
     | "data"
+    | "analytics"
     | "network"
     | "states"
     | "queries"
@@ -14,7 +15,8 @@ const props = defineProps<{
     | "samples"
     | "setup"
     | "run"
-    | "explore";
+    | "explore"
+    | "uncertainty";
 }>();
 const width = defineModel<number>("width", { required: true });
 const emit = defineEmits<{ close: [] }>();

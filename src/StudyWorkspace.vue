@@ -1,22 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, toRaw, watch } from "vue";
 import { surrogateClient as client } from "./surrogate-client";
+import { savedStudyRunSchema, type Study } from "./domain";
+import StudyScatter from "./StudyScatter.vue";
 import { useProject } from "./store";
-import { checkStudy, type StudyRun, type Validation } from "./study";
+import {
+  checkStudy,
+  initialiseStudy,
+  retainedDomainFraction,
+  STUDY_BUDGET,
+  type StudyRun,
+  type Validation,
+} from "./study";
 import StudySetup from "./StudySetup.vue";
 import StudyExplore from "./StudyExplore.vue";
+import UncertaintyStudy from "./UncertaintyStudy.vue";
 import StudyValidationReportPanel from "./StudyValidationReport.vue";
 import type { StudyValidationReport } from "./study-model";
 
 const st = useProject();
 const study = computed(() => st.project.study);
-const view = defineModel<"setup" | "run" | "explore">("view", {
+const view = defineModel<"setup" | "run" | "explore" | "uncertainty">("view", {
   required: true,
 });
 const views = [
   { id: "setup", label: "Setup" },
   { id: "run", label: "Run" },
   { id: "explore", label: "Explore" },
+  { id: "uncertainty", label: "Uncertainty and sensitivity" },
 ] as const;
 const task = ref<"counts" | "diagnostic" | "fit" | "search">();
 const error = ref("");
@@ -24,7 +35,75 @@ const counts = ref<number[]>();
 const diagnostic = ref<(number | null)[]>();
 const estimate = ref<Validation[]>();
 const report = shallowRef<StudyValidationReport>();
-const run = shallowRef<StudyRun>();
+const runs = shallowRef<StudyRun[]>([]);
+const selectedDomain = ref(0);
+const archiveId = ref("");
+const fittedRevision = ref("");
+const inspectedStudy = shallowRef<Study>();
+const comparisonAxes = computed(() =>
+  (inspectedStudy.value?.snapshot.variables ?? [])
+    .filter((variable) => inspectedStudy.value?.nodes[variable.id].objective)
+    .map(({ id, label }) => ({ id, label })),
+);
+const comparisonPoints = computed(() =>
+  runs.value.flatMap((result) =>
+    result.designs
+      .filter((row) => row.predicted.pareto)
+      .map((row) => ({
+        id: result.domain + "-" + row.id,
+        values: row.predicted.outputs,
+        observed: result.domain === "full",
+        pareto: true,
+      })),
+  ),
+);
+function bestObjective(result: StudyRun, id: string) {
+  const direction = inspectedStudy.value?.nodes[id]?.objective;
+  let best: number | undefined;
+  for (const row of result.designs) {
+    const value = row.predicted.outputs[id];
+    if (
+      row.predicted.feasible &&
+      typeof value === "number" &&
+      (best === undefined ||
+        (direction === "min" ? value < best : value > best))
+    )
+      best = value;
+  }
+  return best === undefined ? "Unavailable" : Number(best.toPrecision(6));
+}
+function loadArchive(id: string) {
+  const archive = st.project.studyArchives?.find((entry) => entry.id === id);
+  if (!archive) return;
+  archiveId.value = id;
+  inspectedStudy.value = archive.problem;
+  runs.value = archive.runs.map((entry) => ({ ...entry, validation: [] }));
+  selectedDomain.value = 0;
+  runNumber.value++;
+  view.value = "explore";
+}
+const run = computed(() => runs.value[selectedDomain.value]);
+const domain = ref<"full" | "reduced" | "paired">("reduced");
+const budget = ref(512);
+const searchSeed = ref(11593);
+
+function newStudy() {
+  if (!st.dataset || !st.project.variables.length) return;
+  if (
+    study.value &&
+    !confirm("Replace the current study setup? Saved runs stay available.")
+  )
+    return;
+  st.project.study = initialiseStudy(
+    st.project,
+    { targetIds: [], shape: [], posterior: [1] },
+    "",
+    "Full design domain",
+    st.revisions.model,
+    st.dataset.hash,
+  );
+  st.touch("display");
+}
 const runNumber = ref(0);
 const current = ref(0),
   total = ref(0),
@@ -69,6 +148,7 @@ watch(
     task.value = undefined;
     counts.value = undefined;
     stale.value = false;
+    domain.value = study.value?.groupId ? "reduced" : "full";
     view.value = "setup";
     error.value = "";
   },
@@ -88,7 +168,7 @@ watch(key, () => {
   searchSummary.value = undefined;
   validationDetail.value = "";
   diagnostic.value = undefined;
-  run.value = undefined;
+  runs.value = [];
   resetProgress();
   if (view.value === "explore") view.value = "setup";
 });
@@ -166,23 +246,48 @@ async function fit() {
   fitKey.value = "";
   estimate.value = undefined;
   resetProgress();
-  const values = await request<StudyValidationReport>("fit", {
+  const values = await request<{
+    report: StudyValidationReport;
+    revision: string;
+  }>("fit", {
     dataset: toRaw(st.dataset),
   });
   if (values) {
-    report.value = values;
-    estimate.value = values.validation;
+    report.value = values.report;
+    estimate.value = values.report.validation;
     fitKey.value = key.value;
+    fittedRevision.value = values.revision;
   }
 }
 async function search() {
   if (key.value !== fitKey.value || blocked.value || !study.value) return;
   resetProgress();
-  const result = await request<StudyRun>("search");
+  const result = await request<StudyRun[]>("search", {
+    domain: domain.value,
+    budget: budget.value,
+    seed: searchSeed.value,
+  });
   if (result) {
-    run.value = result;
+    const snapshot = JSON.parse(JSON.stringify(study.value)) as Study;
+    inspectedStudy.value = snapshot;
+    runs.value = result;
+    const archives = (st.project.studyArchives ??= []);
+    if (archives.length < 100) {
+      const id = crypto.randomUUID();
+      archives.push({
+        version: 1,
+        id,
+        created: new Date().toISOString(),
+        problem: snapshot,
+        modelRevision: fittedRevision.value,
+        runs: result.map((entry) => savedStudyRunSchema.parse(entry)),
+      });
+      archiveId.value = id;
+      st.touch("display");
+    }
+    selectedDomain.value = 0;
     stale.value = false;
-    searchSummary.value = result.summary;
+    searchSummary.value = result[0].summary;
     runNumber.value++;
     view.value = "explore";
   }
@@ -215,16 +320,45 @@ function percentOfRange(ratio: number | null) {
       <div>
         <h2>Design study</h2>
         <p v-if="study" class="query-notation">{{ study.notation }}</p>
-        <p v-if="study" class="tiny muted">
+        <label v-if="st.project.studyArchives?.length && study" class="field">
+          Saved runs
+          <select
+            :value="archiveId"
+            :disabled="!!task"
+            @change="loadArchive(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="" disabled>Select a run</option>
+            <option
+              v-for="entry in st.project.studyArchives"
+              :key="entry.id"
+              :value="entry.id"
+            >
+              {{ new Date(entry.created).toLocaleString() }} ·
+              {{
+                entry.runs.length === 2 ? "Paired search" : entry.runs[0].domain
+              }}
+            </option>
+          </select>
+        </label>
+        <p v-if="study?.groupId" class="tiny muted">
           Query snapshot · model revision {{ study.modelRevision }}
         </p>
       </div>
+      <button
+        @click="newStudy"
+        :disabled="
+          !!task || st.busy || !st.dataset || !st.project.variables.length
+        "
+      >
+        New study
+      </button>
       <button @click="editQuery">
         {{ study ? "Edit query" : "Go to Queries" }}
       </button>
     </header>
     <p v-if="!study" class="study-empty">
-      Run a design-space query, then choose
+      Use New study with the attached dataset and network variables, or run a
+      design-space query and choose
       <strong>Start study from this query</strong> in Results.
     </p>
     <template v-else>
@@ -280,6 +414,46 @@ function percentOfRange(ratio: number | null) {
       />
       <section v-else-if="view === 'run'" class="study-run">
         <div class="study-toolbar">
+          <label class="field"
+            >Search domain
+            <select v-model="domain" :disabled="!!task">
+              <option value="full">Full domain</option>
+              <option v-if="study.groupId" value="reduced">
+                Query-reduced domain
+              </option>
+              <option v-if="study.groupId" value="paired">Compare both</option>
+            </select>
+          </label>
+          <label class="field"
+            >Evaluation budget per run
+            <input
+              type="number"
+              min="1"
+              :max="STUDY_BUDGET"
+              v-model.number="budget"
+              :disabled="!!task"
+            />
+          </label>
+          <label class="field"
+            >Search seed
+            <input
+              type="number"
+              min="0"
+              max="4294967295"
+              v-model.number="searchSeed"
+              :disabled="!!task"
+            />
+          </label>
+          <span v-if="domain === 'paired'"
+            >Total budget {{ 2 * budget }} evaluations</span
+          >
+        </div>
+        <p v-if="study.groupId && domain !== 'full'">
+          Retained share of design domain
+          {{ (retainedDomainFraction(study) * 100).toFixed(2) }}% (interval
+          widths and equally weighted categories).
+        </p>
+        <div class="study-toolbar">
           <h3>Surrogate validation</h3>
           <button :disabled="!!task || !!blocked" @click="fit">
             {{ estimate ? "Refit surrogates" : "Fit surrogates" }}
@@ -289,7 +463,13 @@ function percentOfRange(ratio: number | null) {
             :disabled="!!task || !!blocked || key !== fitKey"
             @click="search"
           >
-            Search retained regions
+            {{
+              domain === "reduced"
+                ? "Search retained regions"
+                : domain === "paired"
+                  ? "Run both searches"
+                  : "Search full domain"
+            }}
           </button>
         </div>
         <p v-if="blocked" class="field-error">{{ blocked }}</p>
@@ -441,13 +621,90 @@ function percentOfRange(ratio: number | null) {
           </div>
         </template>
       </section>
+      <section
+        v-if="view === 'explore' && runs.length > 1"
+        class="study-toolbar"
+      >
+        <label class="field"
+          >Inspect search run
+          <select v-model.number="selectedDomain">
+            <option v-for="(result, index) in runs" :key="index" :value="index">
+              {{
+                result.domain === "full"
+                  ? "Full domain"
+                  : "Query-reduced domain"
+              }}
+            </option>
+          </select>
+        </label>
+        <p v-for="result in runs" :key="result.domain">
+          {{
+            result.domain === "full" ? "Full domain" : "Query-reduced domain"
+          }}
+          · {{ result.summary?.feasible }} of
+          {{ result.designs.length }} feasible ({{
+            result.designs.length
+              ? (
+                  (100 * (result.summary?.feasible ?? 0)) /
+                  result.designs.length
+                ).toFixed(1)
+              : 0
+          }}%)
+          <span v-for="axis in comparisonAxes" :key="axis.id">
+            · Best {{ axis.label }} {{ bestObjective(result, axis.id) }}</span
+          >
+          <span v-if="result.domain === 'full'">
+            ·
+            {{
+              result.designs.filter(
+                (row) => row.outsideRetained && row.predicted.feasible,
+              ).length
+            }}
+            feasible outside retained cells
+          </span>
+        </p>
+      </section>
+      <section
+        v-if="view === 'explore' && runs.length > 1 && comparisonAxes.length"
+        class="paired-front"
+      >
+        <h3>Compare Pareto fronts</h3>
+        <p>
+          Slate points show the full domain. Teal points show the query-reduced
+          domain.
+        </p>
+        <StudyScatter
+          label="Paired Pareto fronts"
+          :axes="comparisonAxes"
+          :points="comparisonPoints"
+          :selected="new Set()"
+          :highlight="false"
+          :default-x="comparisonAxes[0].id"
+          :default-y="comparisonAxes.at(-1)!.id"
+        />
+      </section>
+      <button
+        v-if="view === 'explore' && run?.domain && archiveId"
+        @click="st.exploreAnalytics(archiveId + '-' + run.domain)"
+      >
+        Explore in Visual Analytics
+      </button>
       <StudyExplore
-        v-if="run"
+        v-if="run && inspectedStudy"
         v-show="view === 'explore'"
-        :key="runNumber"
-        :study="study"
+        :key="runNumber + '-' + selectedDomain"
+        :study="inspectedStudy"
         :run="run"
-        :dataset="sameDataset ? st.dataset : undefined"
+        :dataset="
+          st.dataset?.hash === inspectedStudy.sourceHash
+            ? st.dataset
+            : undefined
+        "
+      />
+      <UncertaintyStudy
+        v-if="view === 'uncertainty'"
+        :key="study.id"
+        :study="study"
       />
     </template>
   </main>

@@ -3,7 +3,13 @@ import { computed, defineAsyncComponent, ref, shallowRef, watch } from "vue";
 import SamplePredictions from "./SamplePredictions.vue";
 import type { SampleOptions } from "./sampling";
 import { useProject } from "./store";
-import { downloadBytes } from "./files";
+import { zipSync, strToU8 } from "fflate";
+import {
+  observedPosterior,
+  datasetAxes,
+  observedRows,
+} from "./observed-sampling";
+import { csvCell, downloadBytes } from "./files";
 import { defaultSamplingBounds, MAX_VISUAL_SAMPLES } from "./sampling";
 const QuerySampleExplore = defineAsyncComponent(
   () => import("./QuerySampleExplore.vue"),
@@ -27,6 +33,104 @@ const sample =
 const generation = ref(0);
 const generatedOptions = shallowRef<SampleOptions>();
 const augmented = shallowRef<NonNullable<typeof sample.value>>();
+const method = ref<"uniform" | "observed">("uniform");
+const allowPartial = ref(false);
+const sampleName = ref("");
+const generationId = ref("");
+const observedSource = computed(() => {
+  const snapshot = st.resultSnapshot;
+  const result = st.results?.groups[props.groupId];
+  if (
+    !snapshot ||
+    !result ||
+    !st.dataset ||
+    snapshot.dataset?.hash !== st.dataset.hash
+  )
+    return undefined;
+  return observedPosterior(snapshot, st.dataset, result);
+});
+const observedAvailable = computed(
+  () => !!st.dataset && st.dataset.hash === st.resultSnapshot?.dataset?.hash,
+);
+const observedError = ref("");
+const observedIndices = shallowRef<number[]>();
+const readyToDraw = computed(
+  () =>
+    method.value === "uniform" ||
+    (!!observedSource.value?.mass &&
+      (observedSource.value.mass >= 1 - 1e-9 || allowPartial.value)),
+);
+watch([method, () => st.dataset?.hash, () => props.groupId], () => {
+  allowPartial.value = false;
+  observedIndices.value = undefined;
+  sample.value = undefined;
+  augmented.value = undefined;
+});
+function selectedObserved() {
+  if (!st.dataset || !observedSource.value || !readyToDraw.value) return;
+  const indices = observedSource.value.draw(count.value, seed.value);
+  const axes = datasetAxes(st.resultSnapshot!, st.dataset);
+  const rows = observedRows(st.resultSnapshot!, st.dataset, axes, indices);
+  return { axes, rows, seed: seed.value, indices };
+}
+function analytics() {
+  const data = augmented.value ?? sample.value;
+  if (!data || !sampleName.value.trim()) return;
+  try {
+    const variables = new Map(
+      st.resultSnapshot?.variables.map((v) => [v.id, v]),
+    );
+    const columns = data.axes.map((axis, i) => {
+      const variable = variables.get(axis.id);
+      const origin = observedIndices.value
+        ? ("observed" as const)
+        : i < sample.value!.axes.length
+          ? ("sampled" as const)
+          : axis.label.endsWith(" (fixed)")
+            ? ("fixed" as const)
+            : ("predicted" as const);
+      return {
+        ...axis,
+        label: variable?.label ?? axis.label,
+        categories:
+          variable?.representation === "categorical"
+            ? variable.states
+            : axis.categories,
+        origin,
+      };
+    });
+    st.saveAnalytics({
+      id: generationId.value,
+      name: sampleName.value.trim(),
+      seed: data.seed,
+      datasetHash: st.resultSnapshot?.dataset?.hash,
+      provenance: observedIndices.value
+        ? "Posterior resampling of complete CSV rows"
+        : "Seeded joint posterior with uniform bin draws",
+      axes: columns,
+      rows: data.rows.map((row, index) => ({
+        id: observedIndices.value
+          ? "draw-" + (index + 1) + "-row-" + (observedIndices.value[index] + 1)
+          : "draw-" + (index + 1),
+        values: Object.fromEntries(
+          columns.map((axis, i) => {
+            const variable = variables.get(axis.id);
+            const labelIndex =
+              variable?.stateLabels.indexOf(String(row[i])) ?? -1;
+            return [
+              axis.id,
+              !observedIndices.value && axis.categories && labelIndex >= 0
+                ? axis.categories[labelIndex]
+                : row[i],
+            ];
+          }),
+        ),
+      })),
+    });
+  } catch (e) {
+    observedError.value = (e as Error).message;
+  }
+}
 function options() {
   return {
     count: count.value,
@@ -43,9 +147,22 @@ watch(
 );
 async function visualise() {
   const settings = options();
-  const result = await st.sampleForExploration(props.groupId, settings);
+  observedError.value = "";
+  let result: typeof sample.value;
+  try {
+    if (method.value === "observed") {
+      const selected = selectedObserved();
+      observedIndices.value = selected?.indices;
+      result = selected;
+    } else result = await st.sampleForExploration(props.groupId, settings);
+  } catch (e) {
+    observedError.value = (e as Error).message;
+  }
   if (result) {
     generation.value++;
+    generationId.value = crypto.randomUUID();
+    sampleName.value =
+      (st.activeQuery?.name ?? "Query") + " · " + new Date().toLocaleString();
     sample.value = result;
     generatedOptions.value = settings;
     augmented.value = undefined;
@@ -62,6 +179,46 @@ watch(
   { immediate: true },
 );
 async function run() {
+  if (method.value === "observed") {
+    try {
+      const data = selectedObserved();
+      if (!data) return;
+      const csv = [
+        ["Source row", ...data.axes.map(({ label }) => label)],
+        ...data.indices.map((index) => [index + 1, ...st.dataset!.rows[index]]),
+      ]
+        .map((row) => row.map(csvCell).join(","))
+        .join("\r\n");
+      downloadBytes(
+        "pdopt-observed-samples.zip",
+        zipSync({
+          "samples.csv": strToU8(csv),
+          "manifest.json": strToU8(
+            JSON.stringify(
+              {
+                method: "observed",
+                seed: seed.value,
+                count: count.value,
+                supportedMass: observedSource.value?.mass,
+                datasetHash: st.dataset?.hash,
+                queryId: props.groupId,
+                columns: data.axes.map((axis) => ({
+                  ...axis,
+                  origin: "observed",
+                })),
+              },
+              null,
+              2,
+            ),
+          ),
+        }),
+        "application/zip",
+      );
+    } catch (e) {
+      observedError.value = (e as Error).message;
+    }
+    return;
+  }
   const r = await st.exportSamples(props.groupId, {
     count: count.value,
     seed: seed.value,
@@ -83,6 +240,35 @@ async function run() {
       not a learned continuous density.
     </p>
     <label class="field"
+      >Within each posterior cell
+      <select v-model="method">
+        <option value="uniform">Draw uniformly within bins</option>
+        <option value="observed" :disabled="!observedAvailable">
+          Resample observed rows
+        </option>
+      </select>
+    </label>
+    <p v-if="!observedAvailable" class="tiny">
+      Attach the query’s training CSV to resample observed rows.
+    </p>
+    <template v-if="method === 'observed'">
+      <p role="status">
+        {{ ((observedSource?.mass ?? 0) * 100).toFixed(2) }}% of the posterior
+        has supporting CSV rows.
+      </p>
+      <label
+        v-if="
+          observedSource &&
+          observedSource.mass > 0 &&
+          observedSource.mass < 1 - 1e-9
+        "
+        class="check"
+      >
+        <input v-model="allowPartial" type="checkbox" /> Sample the supported
+        subset
+      </label>
+    </template>
+    <label class="field"
       >Sample count<input
         type="number"
         min="1"
@@ -95,7 +281,7 @@ async function run() {
         max="4294967295"
         v-model.number="seed"
     /></label>
-    <fieldset v-for="v in variables" :key="v.id">
+    <fieldset v-for="v in method === 'uniform' ? variables : []" :key="v.id">
       <legend>{{ v.label }} finite sampling bounds</legend>
       <label
         >Minimum<input
@@ -112,11 +298,21 @@ async function run() {
     <button
       class="primary"
       @click="visualise"
-      :disabled="st.busy || !st.current || count > MAX_VISUAL_SAMPLES"
+      :disabled="
+        st.busy || !st.current || count > MAX_VISUAL_SAMPLES || !readyToDraw
+      "
     >
       Generate samples
     </button>
-    <button @click="run" :disabled="st.busy || !st.current">
+    <button
+      @click="run"
+      :disabled="
+        st.busy ||
+        !st.current ||
+        !readyToDraw ||
+        (method === 'observed' && count > MAX_VISUAL_SAMPLES)
+      "
+    >
       Download samples ZIP
     </button>
     <p class="tiny">
@@ -125,8 +321,17 @@ async function run() {
       state.
     </p>
   </details>
+  <p v-if="observedError" role="alert">{{ observedError }}</p>
+  <div v-if="sample" class="study-toolbar">
+    <label class="field"
+      >Run name<input v-model="sampleName" maxlength="200"
+    /></label>
+    <button :disabled="!sampleName.trim()" @click="analytics">
+      Save and explore in Visual Analytics
+    </button>
+  </div>
   <SamplePredictions
-    v-if="sample && generatedOptions"
+    v-if="sample && generatedOptions && !observedIndices"
     :key="generation"
     :sample="sample"
     :options="generatedOptions"

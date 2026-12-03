@@ -54,25 +54,39 @@ function sharedPorts(edges: Project["edges"]): GraphPorts {
   return nodes;
 }
 
-function portCells(ports: Port[] | undefined, horizontal: boolean) {
+function portCells(
+  ports: Port[] | undefined,
+  horizontal: boolean,
+  appearance: GraphAppearance,
+) {
   const sideSize = 8;
   if (!ports) return `<TD WIDTH="${sideSize}" HEIGHT="${sideSize}"></TD>`;
-  const size = horizontal
-    ? `WIDTH="14" HEIGHT="${sideSize}"`
-    : `WIDTH="${sideSize}" HEIGHT="14"`;
-  const cells = ports.map(({ name }) => `<TD PORT="${name}" ${size}></TD>`);
+  const cells = ports.map(({ name }) => {
+    const spacing =
+      (name.startsWith("in")
+        ? appearance.headSpacing
+        : appearance.tailSpacing) ?? 14;
+    const [width, height] = horizontal
+      ? [spacing, sideSize]
+      : [sideSize, spacing];
+    return `<TD PORT="${name}" WIDTH="${width}" HEIGHT="${height}"></TD>`;
+  });
   const rows = horizontal
     ? `<TR>${cells.join("")}</TR>`
     : cells.map((cell) => `<TR>${cell}</TR>`).join("");
   return `<TD><TABLE ${tableAttributes}>${rows}</TABLE></TD>`;
 }
 
-function nodeLabel(content: string, ports?: NodePorts) {
+function nodeLabel(
+  content: string,
+  appearance: GraphAppearance,
+  ports?: NodePorts,
+) {
   const corner = '<TD WIDTH="8" HEIGHT="8"></TD>';
-  const top = portCells(ports?.top, true);
-  const bottom = portCells(ports?.bottom, true);
-  const left = portCells(ports?.left, false);
-  const right = portCells(ports?.right, false);
+  const top = portCells(ports?.top, true, appearance);
+  const bottom = portCells(ports?.bottom, true, appearance);
+  const left = portCells(ports?.left, false, appearance);
+  const right = portCells(ports?.right, false, appearance);
   return `<TABLE ${tableAttributes}>
     <TR>${corner}${top}${corner}</TR>
     <TR>${left}<TD><TABLE ${tableAttributes}>${content}</TABLE></TD>${right}</TR>
@@ -114,9 +128,9 @@ function layoutDot(
   const ids = new Map(p.variables.map((v, i) => [v.id, `n${i}`]));
   const lines = [
     "digraph PDOPT_BN {",
-    `graph [rankdir=${graphDirection(p, direction)}, splines=spline, outputorder=edgesfirst, bgcolor="white", pad="0.25", nodesep="${sameRank}", ranksep="${betweenRanks}"];`,
+    `graph [rankdir=${graphDirection(p, direction)}, splines=${appearance.routing === "straight" ? "polyline" : "spline"}, outputorder=edgesfirst, bgcolor="white", pad="0.25", nodesep="${sameRank}", ranksep="${betweenRanks}"];`,
     `node [shape=box, style="rounded,filled", fillcolor="${nodeFill}", color="${nodeOutline}", fontname="Arial", fontsize=11, margin=0, width=0, height=0];`,
-    'edge [color="#617985", arrowsize=0.75];',
+    `edge [color="#617985", arrowsize=0.75, penwidth=${appearance.edgeWidth ?? 1}];`,
   ];
   const roleHighlights = noNodeColours ? undefined : highlights;
   for (const v of p.variables) {
@@ -127,32 +141,44 @@ function layoutDot(
     const evidenceFill = observed ? roleHighlights?.colors.evidence : undefined;
     const fill = evidenceFill ?? targetFill ?? nodeFill;
     const header = targetFill ?? fill;
-    const states: string[] = [];
-    if (showNodeDetails && posterior) {
-      const values = posterior[v.id];
-      if (!values || values.length !== v.states.length)
-        throw new Error("Missing current node probabilities.");
-      states.push(
-        ...v.states.map(
-          (_, k) =>
-            `${stateLabel(v, k)}: ${probabilityPercent(values[k], p.probabilityDecimalPlaces)}`,
-        ),
-      );
-    }
+    const showStates =
+      showNodeDetails && (appearance.detailIds?.includes(v.id) ?? true);
+    const values = showStates ? posterior?.[v.id] : undefined;
+    const states =
+      values?.length === v.states.length
+        ? v.states.map((_, k) => {
+            const name = labelText(stateLabel(v, k));
+            const percent = probabilityPercent(
+              values[k],
+              p.probabilityDecimalPlaces,
+            );
+            if (!appearance.probabilityBars) return `${name}: ${percent}`;
+            const width = Math.round(45 * values[k]);
+            const bar = width
+              ? `<TD WIDTH="${width}" HEIGHT="6" BGCOLOR="${noNodeColours ? "#555555" : "#426b81"}"></TD>`
+              : "";
+            const rest =
+              width < 45
+                ? `<TD WIDTH="${45 - width}" HEIGHT="6" BGCOLOR="#e1e6e8"></TD>`
+                : "";
+            return `<TR><TD ALIGN="LEFT">${name}</TD><TD CELLPADDING="3"><TABLE ${tableAttributes}><TR>${bar}${rest}</TR></TABLE></TD><TD ALIGN="RIGHT">${percent}</TD></TR>`;
+          })
+        : [];
     const title = `<TR><TD BGCOLOR="${header}" CELLPADDING="2"><FONT COLOR="${contrastText(rgbFromHex(header))}"><B>${labelText(v.label)}</B></FONT></TD></TR>`;
     const evidence =
-      showNodeDetails && observed
+      (appearance.showEvidence ?? showNodeDetails) && observed
         ? `<TR><TD>${labelText(evidenceLabel(v, p.evidence[v.id]))}</TD></TR>`
         : "";
     const body = states.length
-      ? `<TR><TD HEIGHT="8"></TD></TR><TR><TD>${states.map(labelText).join("<BR/>")}</TD></TR>`
+      ? `<TR><TD HEIGHT="8"></TD></TR><TR><TD>${appearance.probabilityBars ? `<TABLE ${tableAttributes}>${states.join("")}</TABLE>` : states.join("<BR/>")}</TD></TR>`
       : "";
     const uniform =
-      showNodeDetails && v.parameterMode === "uniform"
+      showStates && v.parameterMode === "uniform"
         ? '<TR><TD CELLPADDING="2"><FONT POINT-SIZE="9">Uniform CPT</FONT></TD></TR>'
         : "";
     const label = nodeLabel(
       title + evidence + body + uniform,
+      appearance,
       ports?.get(v.id),
     );
     lines.push(

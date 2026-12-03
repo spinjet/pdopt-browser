@@ -17,6 +17,7 @@ const baseSelection = ref<Set<string>>();
 const brushes = ref<Record<string, Brush | undefined>>({});
 const selectedOnly = ref(true);
 const page = ref(0);
+const outsideOnly = ref(false);
 const candidateFilter = ref<"feasible" | "violated" | "unevaluable">(
   "feasible",
 );
@@ -32,7 +33,11 @@ function requirement(id: string) {
   return rule ? constraintLabel(props.study, rule) : id;
 }
 const predictedIds = computed(
-  () => new Set(props.run.validation.map((v) => v.id)),
+  () =>
+    new Set([
+      ...props.run.validation.map((v) => v.id),
+      ...props.run.designs.flatMap((row) => Object.keys(row.predicted.outputs)),
+    ]),
 );
 const pageSize = 30;
 const floatPosition = ref<{ left: number; top: number }>();
@@ -154,15 +159,17 @@ const selection = computed(() => {
       .map((d) => d.id),
   );
 });
-const table = computed(() =>
-  candidateFilter.value !== "feasible"
-    ? props.run.designs.filter(
-        (d) => d.predicted.status.toLowerCase() === candidateFilter.value,
-      )
-    : plotted.value.filter(
-        (d) => !selectedOnly.value || selection.value.has(d.id),
-      ),
-);
+const table = computed(() => {
+  const rows =
+    candidateFilter.value !== "feasible"
+      ? props.run.designs.filter(
+          (d) => d.predicted.status.toLowerCase() === candidateFilter.value,
+        )
+      : plotted.value.filter(
+          (d) => !selectedOnly.value || selection.value.has(d.id),
+        );
+  return outsideOnly.value ? rows.filter((row) => row.outsideRetained) : rows;
+});
 const shown = computed(() =>
   table.value.slice(page.value * pageSize, (page.value + 1) * pageSize),
 );
@@ -318,8 +325,8 @@ function dragMove(event: PointerEvent) {
       label="Pareto"
       :axes="objectives"
       :points="points"
-      :default-x="paretoX.id"
-      :default-y="paretoY.id"
+      :default-x="paretoX?.id ?? ''"
+      :default-y="paretoY?.id ?? ''"
       :selected="selection"
       :highlight="highlight"
       @select="select"
@@ -393,6 +400,13 @@ function dragMove(event: PointerEvent) {
             <option value="unevaluable">Unevaluable</option>
           </select>
         </label>
+        <label
+          v-if="run.designs.some((row) => row.outsideRetained)"
+          class="check"
+        >
+          <input v-model="outsideOnly" type="checkbox" @change="page = 0" />
+          Outside retained cells only
+        </label>
         <label v-if="candidateFilter === 'feasible'" class="check"
           ><input
             type="checkbox"
@@ -447,6 +461,7 @@ function dragMove(event: PointerEvent) {
               </th>
               <td>{{ d.region + 1 }}</td>
               <td>
+                <span v-if="d.outsideRetained">Outside retained cells · </span>
                 Predicted ·
                 {{ d.predicted.pareto ? "Pareto" : d.predicted.status }}
               </td>

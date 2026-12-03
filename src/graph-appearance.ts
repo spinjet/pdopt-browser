@@ -8,6 +8,13 @@ export interface GraphAppearance {
   betweenRanks: number;
   noNodeColours: boolean;
   showNodeDetails: boolean;
+  detailIds?: string[];
+  showEvidence?: boolean;
+  probabilityBars?: boolean;
+  routing?: "curved" | "straight";
+  edgeWidth?: number;
+  headSpacing?: number;
+  tailSpacing?: number;
 }
 
 export const defaultGraphAppearance: GraphAppearance = {

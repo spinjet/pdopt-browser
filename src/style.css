@@ -1413,22 +1413,42 @@ footer {
   max-height: none;
 }
 .joint-heatmap {
+  --axis-title-width: 1.75rem;
   --row-label-width: clamp(4.5rem, 23cqw, 10rem);
   --cell-size: min(
-    calc((100cqw - var(--row-label-width)) / var(--heatmap-columns)),
-    max(20px, calc((var(--heatmap-height) - 42px) / var(--heatmap-rows)))
+    calc(
+      (100cqw - var(--row-label-width) - var(--axis-title-width)) /
+        var(--heatmap-columns)
+    ),
+    max(20px, calc((var(--heatmap-height) - 64px) / var(--heatmap-rows)))
   );
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   inline-size: calc(
-    var(--row-label-width) + var(--cell-size) * var(--heatmap-columns)
+    var(--axis-title-width) + var(--row-label-width) + var(--cell-size) *
+      var(--heatmap-columns)
   );
 }
 .joint-heatmap :is(th, td) {
   padding: 0;
   min-width: 0;
   border: 0;
+}
+.joint-heatmap .heatmap-axis-title-column {
+  inline-size: var(--axis-title-width);
+}
+.joint-heatmap .heatmap-vertical-title {
+  position: relative;
+}
+.heatmap-vertical-title div {
+  position: absolute;
+  inset: 0;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  display: grid;
+  place-content: center;
+  overflow: auto;
 }
 .joint-heatmap .heatmap-row-axis {
   inline-size: var(--row-label-width);
@@ -2376,4 +2396,67 @@ footer {
 .histogram-axis {
   text-align: center;
   font-weight: 600;
+}
+
+.analysis-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-block: 0.5rem;
+}
+.analytics-distribution {
+  overflow: auto;
+}
+.analytics-distribution meter {
+  inline-size: min(14vw, 9rem);
+}
+
+.graph-export-content {
+  display: grid;
+  grid-template-columns: minmax(13rem, 18rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.graph-export-options {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.graph-settings {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.graph-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-top: 0.5rem;
+}
+.graph-settings :is(input[type="range"], select) {
+  max-width: 100%;
+}
+.graph-export-options details {
+  padding: 0.5rem 0;
+  border-block-start: 1px solid #ccd6dc;
+}
+.graph-export-options .field,
+.graph-export-options .check {
+  margin-block: 0.45rem;
+}
+.graph-export-content > :is(p, .network-image-preview) {
+  grid-area: 1 / 2;
+}
+.graph-variable-list {
+  max-height: 10rem;
+  overflow: auto;
+}
+@media (max-width: 620px) {
+  .graph-export-content {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .graph-export-content > :is(p, .network-image-preview) {
+    grid-area: 2 / 1;
+  }
 }

@@ -71,10 +71,14 @@ export interface Evaluation {
 export interface StudyDesign {
   id: string;
   region: number;
+  outsideRetained?: boolean;
   inputs: Record<string, StudyValue>;
   predicted: Evaluation;
 }
 export interface StudyRun {
+  domain?: "full" | "reduced";
+  evaluationBudget?: number;
+  searchSeed?: number;
   validation: Validation[];
   designs: StudyDesign[];
   summary?: { feasible: number; violated: number; unevaluable: number };
@@ -113,9 +117,29 @@ function initialBounds(
   );
 }
 
+export function evidenceLimit(
+  variable: Variable,
+  evidence: EvidenceValue,
+): NonNullable<StudyNode["constraint"]> {
+  if (typeof evidence === "object" && evidence.kind === "threshold")
+    return {
+      kind: "numeric",
+      operator: evidence.operator,
+      value: evidence.value,
+    };
+  const states = allowedStates(variable, evidence);
+  return isCategorical(variable)
+    ? {
+        kind: "categories",
+        values: states.map((index) => variable.states[index]),
+      }
+    : { kind: "states", states };
+}
+
 export function initialiseStudy(
   project: Project,
-  joint: JointResult,
+  joint: Pick<JointResult, "targetIds" | "shape" | "posterior"> &
+    Partial<Pick<JointResult, "prior">>,
   groupId: string,
   notation: string,
   modelRevision: number,
@@ -123,6 +147,10 @@ export function initialiseStudy(
 ): Study {
   const snapshot = JSON.parse(JSON.stringify(project)) as Project;
   delete snapshot.study;
+  delete snapshot.savedResults;
+  delete snapshot.studyArchives;
+  delete snapshot.analyticsTables;
+  if (!groupId) snapshot.evidence = {};
   if (snapshot.dataset) delete snapshot.dataset.embeddedCsv;
   const nodes: Study["nodes"] = {};
   let hasPilotObjectives = false;
@@ -135,8 +163,21 @@ export function initialiseStudy(
       max: limits?.[1],
     };
     if (isCategorical(v)) node.categories = [...v.states];
-    if (joint.targetIds.includes(v.id)) node.role = "input";
+    if (
+      joint.targetIds.includes(v.id) ||
+      (!groupId &&
+        snapshot.example === "cantilever" &&
+        ["c0", "c1", "c3"].includes(v.columnId))
+    )
+      node.role = "input";
     else if (
+      !groupId &&
+      snapshot.example === "cantilever" &&
+      v.columnId === "c2"
+    ) {
+      node.role = "fixed";
+      node.value = 100;
+    } else if (
       evidence !== undefined &&
       snapshot.example === "cantilever" &&
       v.columnId === "c2"
@@ -151,18 +192,7 @@ export function initialiseStudy(
       }
     } else if (evidence !== undefined) {
       node.role = "response";
-      if (typeof evidence === "object" && evidence.kind === "threshold")
-        node.constraint = {
-          kind: "numeric",
-          operator: evidence.operator,
-          value: evidence.value,
-        };
-      else {
-        const states = allowedStates(v, evidence);
-        node.constraint = isCategorical(v)
-          ? { kind: "categories", values: states.map((k) => v.states[k]) }
-          : { kind: "states", states };
-      }
+      node.constraint = evidenceLimit(v, evidence);
     }
     if (
       snapshot.example === "cantilever" &&
@@ -202,7 +232,12 @@ export function initialiseStudy(
   return migrateStudyConstraints(study);
 }
 
-export function fixedValueAllowed(study: Study, v: Variable, value: unknown) {
+export function fixedValueAllowed(
+  study: Study,
+  v: Variable,
+  value: unknown,
+  respectEvidence = true,
+) {
   if (
     isCategorical(v)
       ? typeof value !== "string"
@@ -212,7 +247,18 @@ export function fixedValueAllowed(study: Study, v: Variable, value: unknown) {
   try {
     const state = encode(v, String(value));
     const evidence = study.snapshot.evidence[v.id];
-    return evidence === undefined || allowedStates(v, evidence).includes(state);
+    if (!respectEvidence || evidence === undefined) return true;
+    if (typeof evidence === "object" && evidence.kind === "threshold") {
+      const n = Number(value);
+      return evidence.operator === "lt"
+        ? n < evidence.value
+        : evidence.operator === "lte"
+          ? n <= evidence.value
+          : evidence.operator === "gt"
+            ? n > evidence.value
+            : n >= evidence.value;
+    }
+    return allowedStates(v, evidence).includes(state);
   } catch {
     return false;
   }
@@ -254,10 +300,51 @@ function inputDimension(
   return min <= max ? { min, max } : undefined;
 }
 
+export function fullDomainStudy(study: Study): Study {
+  return {
+    ...study,
+    groupId: "",
+    targetIds: [],
+    shape: [],
+    posterior: [1],
+    coverage: 1,
+    snapshot: { ...study.snapshot, evidence: {} },
+  };
+}
+
+export function retainedDomainFraction(study: Study) {
+  const full = selectRegions(fullDomainStudy(study)).retained[0]?.bounds;
+  if (!full) return 0;
+  return Math.min(
+    1,
+    selectRegions(study).retained.reduce((total, region) => {
+      let fraction = 1;
+      for (const [id, domain] of Object.entries(full)) {
+        const part = region.bounds[id];
+        if ("values" in domain && "values" in part)
+          fraction *= part.values.length / domain.values.length;
+        else if ("min" in domain && "min" in part && domain.max > domain.min)
+          fraction *= (part.max - part.min) / (domain.max - domain.min);
+      }
+      return total + fraction;
+    }, 0),
+  );
+}
+
 export function selectRegions(study: Study) {
   const variables = study.snapshot.variables.filter(
     (v) => study.targetIds.includes(v.id) || study.nodes[v.id].role === "input",
   );
+  const conflictingConditions = study.snapshot.variables
+    .filter((variable) => {
+      const node = study.nodes[variable.id];
+      return (
+        node.role === "fixed" &&
+        !study.targetIds.includes(variable.id) &&
+        !fixedValueAllowed(study, variable, node.value)
+      );
+    })
+    .map(({ label }) => label + " fixed value");
   const regions = study.posterior.map((probability, index): StudyRegion => {
     let cursor = index;
     const states = Array<number>(study.shape.length);
@@ -266,7 +353,7 @@ export function selectRegions(study: Study) {
       cursor = Math.floor(cursor / study.shape[i]);
     }
     const bounds: StudyRegion["bounds"] = {};
-    const exclusions: string[] = [],
+    const exclusions: string[] = [...conflictingConditions],
       clipped: string[] = [];
     for (const v of variables) {
       const axis = study.targetIds.indexOf(v.id);
@@ -350,7 +437,11 @@ export function studyResponses(study: Study) {
   return buildStudyPlan(study).models.map((entry) => entry.response);
 }
 
-export function checkStudy(study: Study, dataset?: Dataset) {
+export function checkStudy(
+  study: Study,
+  dataset?: Dataset,
+  requireObjective = true,
+) {
   const plan = buildStudyPlan(study);
   if (!dataset || study.sourceHash !== dataset.hash)
     throw new Error(
@@ -358,7 +449,7 @@ export function checkStudy(study: Study, dataset?: Dataset) {
     );
   if (!study.snapshot.variables.some((v) => study.nodes[v.id].role === "input"))
     throw new Error("Choose at least one design input.");
-  if (!plan.objectives.length)
+  if (requireObjective && !plan.objectives.length)
     throw new Error("Choose at least one objective.");
   if (
     study.designIdColumn !== undefined &&
@@ -368,7 +459,7 @@ export function checkStudy(study: Study, dataset?: Dataset) {
   for (const v of study.snapshot.variables) {
     if (
       study.nodes[v.id].role === "fixed" &&
-      !fixedValueAllowed(study, v, study.nodes[v.id].value)
+      !fixedValueAllowed(study, v, study.nodes[v.id].value, false)
     )
       throw new Error("Set a valid operating value for " + v.label + ".");
   }
@@ -419,8 +510,10 @@ export function checkStudy(study: Study, dataset?: Dataset) {
       );
   }
   const selection = selectRegions(study);
-  if (!selection.retained.length)
-    throw new Error("There are no eligible design regions.");
+  if (!selectRegions(fullDomainStudy(study)).retained.length)
+    throw new Error(
+      "Set valid bounds and allowed categories for every design input.",
+    );
   return selection;
 }
 
@@ -487,7 +580,7 @@ export function diagnosticProbabilities<
 >(study: Study, run: (project: Project) => Promise<T>) {
   const base: Project = {
     ...study.snapshot,
-    schemaVersion: 6,
+    schemaVersion: 7,
     evidence: {},
     queryGroups: [
       { id: study.groupId, name: "Study regions", targetIds: study.targetIds },

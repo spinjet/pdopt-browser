@@ -50,7 +50,7 @@ The regular compute worker handles CSV parsing, column generation, configuration
 
 ## File format
 
-Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 6. The [Zod schemas](../src/domain.ts) are the authoritative field reference.
+Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 7. The [Zod schemas](../src/domain.ts) are the authoritative field reference.
 
 | Field                                        | Meaning                                                                                                                                         |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,6 +63,16 @@ Project downloads are UTF-8 JSON with a 100 MiB limit. `schemaVersion` is 6. The
 | `study`                                      | Frozen query snapshot, posterior grid, coverage, explicit constraint definitions, node roles and estimators, and holdout settings               |
 | `probabilityDecimalPlaces`, `heatmapPalette` | Optional presentation settings. Defaults are 3 decimal places and Blues                                                                         |
 
-Column IDs use zero-based source positions prefixed with `c`. Manual nodes have an empty column ID. An unmapped source-backed node also has an empty column ID and carries its previous header in `unmappedColumn`. Pending query evidence updates are recorded by variable ID in `evidenceReview`. State assignments are zero-based indices into the variable’s state list. Numeric bin bounds are stored alongside fitted ranges, cuts, and boundary choices. In legacy projects an absent bounds object represents open-ended outer bins. Versions 1 and 2 first pass through the legacy converters, then migrate to version 6. Versions 3, 4 and 5 upgrade directly, preserving trained CPTs and state indices. Studies migrate single-node limits to explicit definitions. Older app versions reject version 6 saves.
+Column IDs use zero-based source positions prefixed with `c`. Manual nodes have an empty column ID. An unmapped source-backed node also has an empty column ID and carries its previous header in `unmappedColumn`. Pending query evidence updates are recorded by variable ID in `evidenceReview`. State assignments are zero-based indices into the variable’s state list. Numeric bin bounds are stored alongside fitted ranges, cuts, and boundary choices. In legacy projects an absent bounds object represents open-ended outer bins. Versions 1 and 2 first pass through the legacy converters, then migrate to version 7. Versions 3 through 6 upgrade directly, preserving trained CPTs and state indices. Studies migrate single-node limits to explicit definitions. Version 7 adds optional study run archives and named analytics sources.
 
 The result fingerprint covers missing tokens, numeric encoding, topology, and trained CPTs and their source hashes. The query key covers ordered targets and evidence sorted by variable ID. The result cache checks that key and the model fingerprint before restoring a saved entry. Presentation changes and query names are independent of inference. The CSV may be reattached by matching its hash. The saved CPTs and completed query results support exploration while the CSV is detached. Fitted surrogate forests live in memory.
+
+### Reproducible engineering studies
+
+Study archives keep a copy of the problem and its network, validation settings, fit revision identifier, candidate records, search budgets and seeds. A comparison stores its full-domain and reduced-domain outputs together. The study worker reuses a live fitted model when the fitted dataset, variables, predictors, estimators and validation split match. Reopening an archive restores its saved outputs. To evaluate new inputs after reloading, fit the response model again.
+
+Visual Analytics reads observed CSV rows, prepared sampling outputs and study candidates. The comparison matches variable IDs and labels, which include units where supplied. It uses common histogram edges across both sources and divides each count by the number of usable selected values in that source.
+
+Simulation shortlisting evaluates a seeded candidate pool. For numeric input `i`, each distance contribution is the squared difference divided by the squared study range. For categories the contribution is zero for a match and one for a mismatch. The square root of the mean contribution is the distance used to select the next candidate. Unevaluable and predicted-violated candidates are excluded.
+
+Propagation separates input-distribution variability, Monte Carlo error represented by Wilson intervals, and held-out surrogate error. Morris screening uses four levels in input quantile space and a step of two thirds. An elementary effect is the response change divided by the signed quantile step. Conditional summaries use the original states or bins for empirical and posterior draws.

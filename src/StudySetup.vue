@@ -11,11 +11,13 @@ import {
 import {
   allowedStates,
   stateLabel,
+  evidenceLabel,
   type Study,
   type StudyNode,
 } from "./domain";
 import {
   isCategorical,
+  evidenceLimit,
   selectRegions,
   statesBounds,
   type StudyRegion,
@@ -49,7 +51,9 @@ const props = defineProps<{
 const emit = defineEmits<{ counts: []; diagnostic: []; next: [] }>();
 const st = useProject();
 const flow = useVueFlow({ id: "study-graph" });
-const selected = ref(props.study.targetIds[0]);
+const selected = ref(
+  props.study.targetIds[0] ?? props.study.snapshot.variables[0]?.id,
+);
 const picking = ref(false);
 const onlyRetained = ref(true);
 const page = ref(0);
@@ -85,6 +89,34 @@ const modelPlan = computed(() => {
   }
 });
 const rules = computed(() => constraintDefinitions(props.study));
+const queryConditions = computed(() =>
+  variables.value.flatMap((v) => {
+    const evidence = props.study.snapshot.evidence[v.id];
+    return evidence === undefined ? [] : [{ variable: v, evidence }];
+  }),
+);
+function addEvidenceLimits() {
+  const additions = queryConditions.value.flatMap(({ variable, evidence }) => {
+    const limit = evidenceLimit(variable, evidence);
+    const alreadyAdded = rules.value.some(
+      ({ id, ...rule }) =>
+        JSON.stringify(rule) ===
+          JSON.stringify({ ...limit, variableId: variable.id }) ||
+        ("variableId" in rule &&
+          rule.variableId === variable.id &&
+          Object.entries(limit).every(
+            ([key, value]) =>
+              JSON.stringify((rule as Record<string, unknown>)[key]) ===
+              JSON.stringify(value),
+          )),
+    );
+    return alreadyAdded || props.study.nodes[variable.id].role === "fixed"
+      ? []
+      : [{ ...limit, variableId: variable.id, id: crypto.randomUUID() }];
+  });
+  props.study.constraints = [...rules.value, ...additions].slice(0, 200);
+  st.touch("display");
+}
 const available = computed(() =>
   variables.value.filter(
     (v) =>
@@ -306,7 +338,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
 </script>
 
 <template>
-  <section class="study-regions">
+  <section v-if="study.groupId" class="study-regions">
     <div class="study-toolbar">
       <label
         >Posterior coverage (%)
@@ -422,7 +454,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
     </details>
   </section>
 
-  <section class="study-config">
+  <section class="study-config" aria-label="Design problem and response models">
     <div class="study-canvas">
       <div class="study-toolbar">
         <h3>Study variables</h3>
@@ -574,7 +606,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
             >
               <option value="" disabled>Choose a value</option>
               <option
-                v-for="i in fixedStates"
+                v-for="(_, i) in variable.states"
                 :key="i"
                 :value="variable.states[i]"
               >
@@ -607,6 +639,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
               <option value="max">Maximise</option>
             </select>
           </label>
+          <h4>Response model</h4>
           <label class="field"
             >Predictor structure
             <select
@@ -779,6 +812,23 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
         </select>
       </label>
     </div>
+    <details v-if="queryConditions.length">
+      <summary>Query evidence and shared constraints</summary>
+      <ul>
+        <li
+          v-for="{ variable, evidence } in queryConditions"
+          :key="variable.id"
+        >
+          {{ evidenceLabel(variable, evidence) }}
+        </li>
+      </ul>
+      <button
+        :disabled="busy || rules.length >= 200"
+        @click="addEvidenceLimits"
+      >
+        Add query evidence as shared constraints
+      </button>
+    </details>
     <StudyConstraints
       ref="editor"
       :study="study"

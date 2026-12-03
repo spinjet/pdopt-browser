@@ -108,16 +108,18 @@ function probabilityNotation(
   const terms = evidenceTerms(project, evidence);
   return terms ? `P ( ${targets} | ${terms} )` : `P ( ${targets} )`;
 }
-async function startStudy() {
+async function startStudy(reuse = false) {
   if (!st.current || !result.value || !completedGroup.value) return;
   if (
     st.project.study &&
+    !reuse &&
     !confirm("Replace the existing study with this query?")
   )
     return;
   try {
     const project = resultProject.value;
-    st.project.study = initialiseStudy(
+    const previous = st.project.study;
+    const next = initialiseStudy(
       project,
       result.value,
       completedGroup.value.id,
@@ -125,6 +127,34 @@ async function startStudy() {
       st.revisions.model,
       st.project.dataset?.hash,
     );
+    if (reuse && previous) {
+      const variableEncoding = (snapshot: Project) =>
+        JSON.stringify(
+          snapshot.variables.map(
+            ({ id, columnId, representation, states, binning }) => [
+              id,
+              columnId,
+              representation,
+              states,
+              binning,
+            ],
+          ),
+        );
+      if (
+        previous.sourceHash !== next.sourceHash ||
+        variableEncoding(previous.snapshot as Project) !==
+          variableEncoding(next.snapshot as Project)
+      )
+        throw new Error(
+          "The current study and query must use the same dataset and variable encodings.",
+        );
+      next.nodes = JSON.parse(JSON.stringify(previous.nodes));
+      next.constraints = JSON.parse(JSON.stringify(previous.constraints ?? []));
+      next.validationSeed = previous.validationSeed;
+      next.designIdColumn = previous.designIdColumn;
+      next.coverage = previous.coverage;
+    }
+    st.project.study = next;
     st.touch("display");
     st.activeTab = "study";
     await nextTick();
@@ -471,9 +501,16 @@ function exportGroup() {
           v-if="result"
           class="primary"
           :disabled="!st.current || st.busy"
-          @click="startStudy"
+          @click="startStudy()"
         >
           Start study from this query
+        </button>
+        <button
+          v-if="result && st.project.study"
+          :disabled="!st.current || st.busy"
+          @click="startStudy(true)"
+        >
+          Use query with existing study
         </button>
         <button @click="editQuery">Edit query</button>
       </div>

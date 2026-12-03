@@ -187,12 +187,6 @@ export function renderCubePlot(
     style: string,
   ) =>
     `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" ${style}/>`;
-  const plane = scene.plane
-    .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
-    .join(" ");
-  elements.push(
-    `<polygon data-cube-slice="" points="${plane}" fill="#dce8ef" fill-opacity="0.46" stroke="#708e9e" stroke-dasharray="4 3"/>`,
-  );
   for (const [a, b] of scene.edges)
     elements.push(line(a, b, 'stroke="#94a9b7" stroke-width="1.25"'));
   for (const [i, end] of scene.axisEnds.entries()) {
@@ -213,19 +207,18 @@ export function renderCubePlot(
     );
   }
   const stops = figurePalettes[palette].map(rgbFromHex);
-  for (const point of scene.points) {
+  for (const face of scene.faces) {
     const title = withTitles
       ? data.axes
-          .map((axis, i) => `${axis.label}: ${axis.states[point.states[i]]}`)
+          .map((axis, i) => `${axis.label}: ${axis.states[face.states[i]]}`)
           .join(" · ")
       : "";
-    const rgb = paletteColor(
-      stops,
-      data.max ? point.probability / data.max : 0,
-    );
-    const outline = point.inSlice ? "#425968" : "#7e929f";
+    const rgb = paletteColor(stops, data.max ? face.probability / data.max : 0);
+    const polygon = face.polygon
+      .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
+      .join(" ");
     elements.push(
-      `<circle data-cube-cell="${point.index}" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${scene.radius}" fill="rgb(${rgb.join(",")})" stroke="${outline}" stroke-width="0.8" opacity="${point.inSlice ? 1 : 0.45}">${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(point.probability, digits)}</title>` : ""}</circle>`,
+      `<polygon data-cube-cell="${face.index}" points="${polygon}" fill="rgb(${rgb.join(",")})" stroke="#526b79" stroke-width="0.8">${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(face.probability, digits)}</title>` : ""}</polygon>`,
     );
   }
   return elements.join("");
@@ -262,7 +255,9 @@ function renderCubeFigure(
   const sideWidth = width - x - padding;
   const normal = data.axes[data.normal];
   heading(
-    `${data.sliceOnly ? "Selected slice" : "Highlighted slice"} · ${normal.label} = ${normal.states[data.sliceIndex]}`,
+    data.mode === "solid"
+      ? "Solid cube"
+      : `${data.mode === "slice" ? "Selected slice" : `Cutaway from ${data.cutSide}`} · ${normal.label} = ${normal.states[data.sliceIndex]}`,
     x,
     sideWidth,
     'font-weight="bold"',

@@ -229,7 +229,7 @@ test("four-side connections, exact numeric events, image and dependent sample do
   const saved = JSON.parse(
     await readFile((await (await savePromise).path())!, "utf8"),
   );
-  expect(saved.schemaVersion).toBe(6);
+  expect(saved.schemaVersion).toBe(7);
   expect(saved.edges[0]).toMatchObject({
     sourceHandle: "top",
     targetHandle: "bottom",
@@ -540,6 +540,25 @@ test("network export controls node details, spacing and colours in the preview a
     .press("End");
   const taller = await currentPreview();
   expect(taller.height).toBeGreaterThan(wider.height);
+
+  await dialog
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("straight");
+  await currentPreview();
+  const thickness = dialog.getByRole("slider", { name: "Line thickness" });
+  await thickness.press("End");
+  const thick = await currentPreview();
+  expect(thick.svg).toContain('stroke-width="5"');
+  await thickness.press("Home");
+  await currentPreview();
+  await thickness.press("ArrowRight");
+  await currentPreview();
+  await thickness.press("ArrowRight");
+  await currentPreview();
+  await dialog
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("curved");
+  expect((await currentPreview()).svg).toBe(taller.svg);
 
   const neutral = dialog.getByRole("checkbox", { name: "No node colours" });
   await neutral.check();

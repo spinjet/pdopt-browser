@@ -567,6 +567,15 @@ export function scoreStudyChain(
         row: indices[i] + 1,
         observed: entry.status,
         predicted: predicted[i].status,
+        predictions: models.map(({ variable, validation }) => ({
+          id: variable.id,
+          predictors: validation.predictors.map((id) => ({
+            id,
+            value: inputs[i][id] ?? predicted[i].outputs[id],
+          })),
+          observed: recorded[i][variable.id],
+          predicted: predicted[i].outputs[variable.id],
+        })),
         limits: outcomes.map((item) => ({
           observed: item,
           predicted: predicted[i].outcomes?.find(

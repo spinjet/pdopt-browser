@@ -11,6 +11,7 @@ import {
   defaultCubeRotation,
   type CubeFigure,
   type CubeNormal,
+  type CubeMode,
 } from "./query-cube";
 import Papa from "papaparse";
 import { download } from "./files";
@@ -50,7 +51,8 @@ const showsHeatmap = computed(
 );
 const rotation = ref({ ...defaultCubeRotation });
 const zoom = ref(1);
-const sliceOnly = ref(false);
+const cubeMode = ref<CubeMode>("solid");
+const cutSide = ref<"low" | "high">("high");
 const thresholdPercentOfMax = ref(0);
 const rowAxis = ref(0),
   columnAxis = ref(1);
@@ -87,7 +89,8 @@ watch(
     showPriorMarginal.value = false;
     rotation.value = { ...defaultCubeRotation };
     zoom.value = 1;
-    sliceOnly.value = false;
+    cubeMode.value = "solid";
+    cutSide.value = "high";
     thresholdPercentOfMax.value = 0;
     rowAxis.value = 0;
     columnAxis.value = 1;
@@ -257,7 +260,8 @@ const cubeFigure = computed<CubeFigure>(() => {
     minProbability: max.value * (thresholdPercentOfMax.value / 100),
     normal: cubeAxisOrder.indexOf(depthAxis as 0 | 1 | 2) as CubeNormal,
     sliceIndex: sliceStates.value[depthAxis],
-    sliceOnly: sliceOnly.value,
+    mode: cubeMode.value,
+    cutSide: cutSide.value,
     rotation: rotation.value,
     zoom: zoom.value,
   };
@@ -490,7 +494,8 @@ const figure = computed<QueryFigureData>(() => {
         v-if="presentation === 'cube'"
         v-model:rotation="rotation"
         v-model:zoom="zoom"
-        v-model:slice-only="sliceOnly"
+        v-model:mode="cubeMode"
+        v-model:cut-side="cutSide"
         v-model:threshold-percent-of-max="thresholdPercentOfMax"
         :data="cubeFigure"
         @normal="setCubeNormal"
@@ -521,29 +526,10 @@ const figure = computed<QueryFigureData>(() => {
             }"
           >
             <colgroup>
+              <col class="heatmap-axis-title-column" />
               <col class="heatmap-row-axis" />
               <col v-for="(_, j) in columnVariable.states" :key="j" />
             </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">
-                  <span
-                    :title="rowVariable.label + ' / ' + columnVariable.label"
-                  >
-                    {{ rowVariable.label }} / {{ columnVariable.label }}
-                  </span>
-                </th>
-                <th
-                  v-for="(_, j) in columnVariable.states"
-                  :key="j"
-                  scope="col"
-                >
-                  <span :title="stateLabel(columnVariable, j)">{{
-                    stateLabel(columnVariable, j)
-                  }}</span>
-                </th>
-              </tr>
-            </thead>
             <tbody>
               <tr
                 v-for="i in rowVariable.states.map(
@@ -551,6 +537,13 @@ const figure = computed<QueryFigureData>(() => {
                 )"
                 :key="i"
               >
+                <th
+                  v-if="i === rowVariable.states.length - 1"
+                  :rowspan="rowVariable.states.length"
+                  class="heatmap-vertical-title"
+                >
+                  <div>{{ rowVariable.label }}</div>
+                </th>
                 <th scope="row">
                   <span :title="stateLabel(rowVariable, i)">{{
                     stateLabel(rowVariable, i)
@@ -584,6 +577,26 @@ const figure = computed<QueryFigureData>(() => {
                 </td>
               </tr>
             </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2"></td>
+                <th
+                  v-for="(_, j) in columnVariable.states"
+                  :key="j"
+                  scope="col"
+                >
+                  <span :title="stateLabel(columnVariable, j)">{{
+                    stateLabel(columnVariable, j)
+                  }}</span>
+                </th>
+              </tr>
+              <tr>
+                <td colspan="2"></td>
+                <th :colspan="columnVariable.states.length">
+                  {{ columnVariable.label }}
+                </th>
+              </tr>
+            </tfoot>
           </table>
         </div>
         <p class="heatmap-detail">

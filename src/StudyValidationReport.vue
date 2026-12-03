@@ -6,6 +6,7 @@ import type { StudyValidationReport } from "./study-model";
 import { displayValue } from "./study-plot";
 
 const props = defineProps<{ study: Study; report: StudyValidationReport }>();
+const trace = ref<number>();
 const page = ref(0),
   pageSize = 10;
 const rows = computed(() =>
@@ -144,7 +145,14 @@ const rule = (id: string) => {
           <tbody>
             <template v-for="row in rows" :key="row.row">
               <tr v-for="limit in row.limits" :key="limit.observed.id">
-                <th scope="row">{{ row.row }}</th>
+                <th scope="row">
+                  <button
+                    :aria-expanded="trace === row.row"
+                    @click="trace = trace === row.row ? undefined : row.row"
+                  >
+                    {{ row.row }}
+                  </button>
+                </th>
                 <td>{{ rule(limit.observed.id) }}</td>
                 <td>
                   {{
@@ -162,6 +170,28 @@ const rule = (id: string) => {
                   }}
                   · {{ limit.predicted?.status ?? "Unevaluable" }}
                   {{ limit.predicted?.reason }}
+                </td>
+              </tr>
+              <tr v-if="trace === row.row">
+                <td colspan="4">
+                  <strong>Response chain for row {{ row.row }}</strong>
+                  <ul>
+                    <li
+                      v-for="prediction in row.predictions"
+                      :key="prediction.id"
+                    >
+                      {{ label(prediction.id) }} · Observed
+                      {{ displayValue(prediction.observed) }} · Predicted
+                      {{ displayValue(prediction.predicted) }}
+                      <span
+                        v-for="input in prediction.predictors"
+                        :key="input.id"
+                      >
+                        · {{ label(input.id) }}
+                        {{ displayValue(input.value) }}</span
+                      >
+                    </li>
+                  </ul>
                 </td>
               </tr>
             </template>
