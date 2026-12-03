@@ -268,6 +268,28 @@ const studyArchiveSchema = z.object({
   modelRevision: z.uuid(),
   runs: z.array(savedStudyRunSchema).min(1).max(2),
 });
+export const analyticsTableSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(200),
+  seed: z.number().int().optional(),
+  datasetHash: z.string().optional(),
+  provenance: z.string().optional(),
+  axes: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        categories: z.array(z.string()).optional(),
+        origin: z
+          .enum(["observed", "sampled", "predicted", "fixed", "derived"])
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(500),
+  rows: z.array(z.object({ id: z.string(), values: runValues })).max(12000),
+});
+export type AnalyticsTable = z.infer<typeof analyticsTableSchema>;
 export const projectSchema = projectCoreSchema.extend({
   schemaVersion: z.literal(6),
   probabilityDecimalPlaces: z.number().int().min(0).max(8).optional(),
@@ -298,6 +320,7 @@ export const projectSchema = projectCoreSchema.extend({
     .optional(),
   study: studySchema.optional(),
   studyArchives: z.array(studyArchiveSchema).max(100).optional(),
+  analyticsTables: z.array(analyticsTableSchema).max(100).optional(),
 });
 export type Study = z.infer<typeof studySchema>;
 /** An explicit empty list means all constraints were removed by the engineer. */

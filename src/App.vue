@@ -16,6 +16,9 @@ import HelpPanel from "./HelpPanel.vue";
 import AboutPanel from "./AboutPanel.vue";
 import BuildWorkspace from "./BuildWorkspace.vue";
 import InferenceWorkspace from "./InferenceWorkspace.vue";
+const VisualAnalytics = defineAsyncComponent(
+  () => import("./VisualAnalytics.vue"),
+);
 const SamplingWorkspace = defineAsyncComponent(
   () => import("./SamplingWorkspace.vue"),
 );
@@ -51,6 +54,7 @@ const workspaceTabs = [
   { id: "data", label: "Data" },
   { id: "exploration", label: "Probabilistic Exploration" },
   { id: "sampling", label: "Sampling" },
+  { id: "analytics", label: "Visual Analytics" },
   { id: "study", label: "Optimisation Study" },
 ] as const;
 const explorationTabs = [
@@ -65,7 +69,8 @@ type ExplorationTab = (typeof explorationTabs)[number]["id"];
 const workspaceTab = computed<WorkspaceTab>(() =>
   st.activeTab === "data" ||
   st.activeTab === "study" ||
-  st.activeTab === "sampling"
+  st.activeTab === "sampling" ||
+  st.activeTab === "analytics"
     ? st.activeTab
     : "exploration",
 );
@@ -74,7 +79,12 @@ watch(
   [() => st.project.id, () => st.activeTab],
   ([projectId, tab], [previousId]) => {
     if (projectId !== previousId) lastExplorationTab.value = "network";
-    if (tab !== "data" && tab !== "study" && tab !== "sampling")
+    if (
+      tab !== "data" &&
+      tab !== "study" &&
+      tab !== "sampling" &&
+      tab !== "analytics"
+    )
       lastExplorationTab.value = tab;
   },
   { flush: "sync" },
@@ -272,6 +282,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", beforeUnload));
           v-if="st.current || st.activeTab === 'sampling'"
           v-show="st.activeTab === 'sampling'"
         />
+        <VisualAnalytics v-if="st.activeTab === 'analytics'" />
         <StudyWorkspace
           v-if="st.activeTab === 'study' || st.project.study"
           v-model:view="studyView"

@@ -130,6 +130,7 @@ export function initialiseStudy(
   delete snapshot.study;
   delete snapshot.savedResults;
   delete snapshot.studyArchives;
+  delete snapshot.analyticsTables;
   if (!groupId) snapshot.evidence = {};
   if (snapshot.dataset) delete snapshot.dataset.embeddedCsv;
   const nodes: Study["nodes"] = {};

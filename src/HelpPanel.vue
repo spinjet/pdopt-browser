@@ -6,6 +6,7 @@ import beamDiagram from "../doc/help/cantilever-beam.svg";
 const props = defineProps<{
   tab:
     | "data"
+    | "analytics"
     | "network"
     | "states"
     | "queries"

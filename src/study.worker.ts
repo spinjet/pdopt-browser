@@ -24,6 +24,7 @@ import {
   type ResponseModel,
 } from "./study-model";
 import { searchStudy } from "./study-search";
+import { shortlist } from "./study-shortlist";
 
 import { z } from "zod";
 import { MAX_VISUAL_SAMPLES } from "./sampling";
@@ -136,6 +137,43 @@ self.onmessage = async ({ data }) => {
       );
       fitted = { key: payload.key, models };
       result = report;
+    } else if (op === "shortlist") {
+      const settings = z
+        .object({
+          dataset: datasetSchema,
+          count: z.number().int().min(1).max(200),
+          seed: z.number().int().min(0).max(0xffffffff),
+          domain: z.enum(["full", "reduced"]),
+        })
+        .parse(payload);
+      checkStudy(study, settings.dataset);
+      const domain =
+        settings.domain === "full" ? fullDomainStudy(study) : study;
+      const { retained } = selectRegions(domain);
+      if (!retained.length)
+        throw new Error("No eligible regions for the selected domain.");
+      const models =
+        fitted && fitted.key === payload.key
+          ? fitted.models
+          : fitStudyWithValidation(study, settings.dataset, (current, total) =>
+              progress({ current, total }),
+            ).models;
+      const budget = Math.max(
+        retained.length,
+        Math.min(4096, Math.max(512, settings.count * 15)),
+      );
+      const pool = searchStudy(
+        domain,
+        retained,
+        models,
+        progress,
+        budget,
+        settings.seed,
+      ).designs;
+      result = {
+        pool: pool.length,
+        designs: shortlist(study, settings.dataset, pool, settings.count),
+      };
     } else if (op === "search") {
       if (!fitted || fitted.key !== payload.key)
         throw new Error("Fit the surrogates for the current setup first.");

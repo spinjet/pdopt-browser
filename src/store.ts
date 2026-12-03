@@ -48,10 +48,25 @@ export const useProject = defineStore("project", () => {
       | "queries"
       | "results"
       | "sampling"
+      | "analytics"
       | "study"
     >("data"),
     embedDataset = ref(true);
   const activeGroupId = ref("");
+  const analyticsSource = ref("input");
+  function exploreAnalytics(source = "input") {
+    analyticsSource.value = source;
+    activeTab.value = "analytics";
+  }
+  function saveAnalytics(table: import("./domain").AnalyticsTable) {
+    const tables = (project.value.analyticsTables ??= []);
+    const index = tables.findIndex((entry) => entry.id === table.id);
+    if (index >= 0) tables[index] = table;
+    else if (tables.length < 100) tables.push(table);
+    else throw new Error("This project has 100 saved analytics sources.");
+    touch("display");
+    exploreAnalytics(table.id);
+  }
   const activeQuery = computed(() =>
     project.value.queryGroups.find((group) => group.id === activeGroupId.value),
   );
@@ -126,7 +141,14 @@ export const useProject = defineStore("project", () => {
     return { ...model, evidence: group.evidence ?? {}, queryGroups: [group] };
   }
   function copyModel(p: Project): Project {
-    const { study, studyArchives, savedResults, dataset, ...rest } = p;
+    const {
+      study,
+      studyArchives,
+      analyticsTables,
+      savedResults,
+      dataset,
+      ...rest
+    } = p;
     const descriptor = dataset && { ...dataset, embeddedCsv: undefined };
     return JSON.parse(JSON.stringify({ ...rest, dataset: descriptor }));
   }
@@ -887,7 +909,10 @@ export const useProject = defineStore("project", () => {
       delete p.dataset.embeddedCsv;
       if (embed && dataset.value) p.dataset.embeddedCsv = dataset.value.csv;
     }
-    if (!includeResults) delete p.studyArchives;
+    if (!includeResults) {
+      delete p.studyArchives;
+      delete p.analyticsTables;
+    }
     if (includeResults) {
       const entries = [...cache].filter(([id, entry]) => isCurrent(id, entry));
       if (entries.length) {
@@ -1107,6 +1132,9 @@ export const useProject = defineStore("project", () => {
     exportSamples,
     sampleForExploration,
     activeTab,
+    analyticsSource,
+    exploreAnalytics,
+    saveAnalytics,
     embedDataset,
     renameStates,
     setPrecision,

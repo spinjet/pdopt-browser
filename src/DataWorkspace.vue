@@ -203,6 +203,11 @@ async function cantileverExample() {
     role="tabpanel"
     aria-labelledby="data-tab"
   >
+    <div v-if="st.dataset" class="study-toolbar">
+      <button @click="st.exploreAnalytics()">
+        Explore in Visual Analytics
+      </button>
+    </div>
     <header class="workspace-heading">
       <div>
         <h1>Data</h1>

@@ -651,6 +651,12 @@ function percentOfRange(ratio: number | null) {
           :default-y="comparisonAxes.at(-1)!.id"
         />
       </section>
+      <button
+        v-if="view === 'explore' && run?.domain && archiveId"
+        @click="st.exploreAnalytics(archiveId + '-' + run.domain)"
+      >
+        Explore in Visual Analytics
+      </button>
       <StudyExplore
         v-if="run && inspectedStudy"
         v-show="view === 'explore'"
