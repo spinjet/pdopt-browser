@@ -8,6 +8,9 @@ test("resamples observed designs, saves a named source and compares it with the 
   await page
     .getByRole("button", { name: "Load cantilever beam example" })
     .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Cantilever example ready",
+  );
   await openExploration(page, "States & training");
   await page.getByRole("button", { name: "Train model" }).click();
   await expect(page.getByRole("status")).toContainText("Trained 8 CPTs");
