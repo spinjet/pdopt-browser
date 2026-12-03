@@ -232,7 +232,12 @@ export function initialiseStudy(
   return migrateStudyConstraints(study);
 }
 
-export function fixedValueAllowed(study: Study, v: Variable, value: unknown) {
+export function fixedValueAllowed(
+  study: Study,
+  v: Variable,
+  value: unknown,
+  respectEvidence = true,
+) {
   if (
     isCategorical(v)
       ? typeof value !== "string"
@@ -242,7 +247,18 @@ export function fixedValueAllowed(study: Study, v: Variable, value: unknown) {
   try {
     const state = encode(v, String(value));
     const evidence = study.snapshot.evidence[v.id];
-    return evidence === undefined || allowedStates(v, evidence).includes(state);
+    if (!respectEvidence || evidence === undefined) return true;
+    if (typeof evidence === "object" && evidence.kind === "threshold") {
+      const n = Number(value);
+      return evidence.operator === "lt"
+        ? n < evidence.value
+        : evidence.operator === "lte"
+          ? n <= evidence.value
+          : evidence.operator === "gt"
+            ? n > evidence.value
+            : n >= evidence.value;
+    }
+    return allowedStates(v, evidence).includes(state);
   } catch {
     return false;
   }
@@ -319,6 +335,16 @@ export function selectRegions(study: Study) {
   const variables = study.snapshot.variables.filter(
     (v) => study.targetIds.includes(v.id) || study.nodes[v.id].role === "input",
   );
+  const conflictingConditions = study.snapshot.variables
+    .filter((variable) => {
+      const node = study.nodes[variable.id];
+      return (
+        node.role === "fixed" &&
+        !study.targetIds.includes(variable.id) &&
+        !fixedValueAllowed(study, variable, node.value)
+      );
+    })
+    .map(({ label }) => label + " fixed value");
   const regions = study.posterior.map((probability, index): StudyRegion => {
     let cursor = index;
     const states = Array<number>(study.shape.length);
@@ -327,7 +353,7 @@ export function selectRegions(study: Study) {
       cursor = Math.floor(cursor / study.shape[i]);
     }
     const bounds: StudyRegion["bounds"] = {};
-    const exclusions: string[] = [],
+    const exclusions: string[] = [...conflictingConditions],
       clipped: string[] = [];
     for (const v of variables) {
       const axis = study.targetIds.indexOf(v.id);
@@ -433,7 +459,7 @@ export function checkStudy(
   for (const v of study.snapshot.variables) {
     if (
       study.nodes[v.id].role === "fixed" &&
-      !fixedValueAllowed(study, v, study.nodes[v.id].value)
+      !fixedValueAllowed(study, v, study.nodes[v.id].value, false)
     )
       throw new Error("Set a valid operating value for " + v.label + ".");
   }

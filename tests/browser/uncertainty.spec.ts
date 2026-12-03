@@ -8,7 +8,9 @@ test("propagates tip-load uncertainty and screens its effect using the same resp
   await page
     .getByRole("button", { name: "Load cantilever beam example" })
     .click();
-  await expect(page.getByRole("status")).toContainText("Cantilever example ready");
+  await expect(page.getByRole("status")).toContainText(
+    "Cantilever example ready",
+  );
   await page.getByRole("tab", { name: "Optimisation Study" }).click();
   await page.getByRole("button", { name: "New study" }).click();
   await page
@@ -47,6 +49,12 @@ test("propagates tip-load uncertainty and screens its effect using the same resp
   await expect(
     page.getByText(/Tip load .*Mean absolute effect/).first(),
   ).toBeVisible();
+  const morrisDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download uncertainty run" }).click();
+  const screening = JSON.parse(
+    await readFile((await (await morrisDownload).path())!, "utf8"),
+  );
+  expect(screening.result.fittedRevision).toBe(run.result.fittedRevision);
   await page
     .getByRole("button", { name: "Save and explore in Visual Analytics" })
     .click();

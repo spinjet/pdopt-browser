@@ -2418,13 +2418,27 @@ footer {
   min-height: 0;
 }
 .graph-export-options {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.graph-settings {
   overflow: auto;
   min-height: 0;
+  flex: 1;
+}
+.graph-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-top: 0.5rem;
+}
+.graph-settings :is(input[type="range"], select) {
+  max-width: 100%;
 }
 .graph-export-options details {
   padding: 0.5rem 0;
-  border-block-start: 1px solid var(--border);
+  border-block-start: 1px solid #ccd6dc;
 }
 .graph-export-options .field,
 .graph-export-options .check {

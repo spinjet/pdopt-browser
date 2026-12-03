@@ -606,7 +606,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
             >
               <option value="" disabled>Choose a value</option>
               <option
-                v-for="i in fixedStates"
+                v-for="(_, i) in variable.states"
                 :key="i"
                 :value="variable.states[i]"
               >

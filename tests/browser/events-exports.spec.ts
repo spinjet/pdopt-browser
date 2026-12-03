@@ -541,6 +541,25 @@ test("network export controls node details, spacing and colours in the preview a
   const taller = await currentPreview();
   expect(taller.height).toBeGreaterThan(wider.height);
 
+  await dialog
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("straight");
+  await currentPreview();
+  const thickness = dialog.getByRole("slider", { name: "Line thickness" });
+  await thickness.press("End");
+  const thick = await currentPreview();
+  expect(thick.svg).toContain('stroke-width="5"');
+  await thickness.press("Home");
+  await currentPreview();
+  await thickness.press("ArrowRight");
+  await currentPreview();
+  await thickness.press("ArrowRight");
+  await currentPreview();
+  await dialog
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("curved");
+  expect((await currentPreview()).svg).toBe(taller.svg);
+
   const neutral = dialog.getByRole("checkbox", { name: "No node colours" });
   await neutral.check();
   const uncoloured = await currentPreview();

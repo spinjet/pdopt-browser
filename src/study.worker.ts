@@ -7,6 +7,8 @@ import {
   variableSchema,
   studyValueSchema,
   type StudyValue,
+  type Dataset,
+  type Study,
 } from "./domain";
 import { encode } from "./processing";
 import { infer } from "./engine";
@@ -40,10 +42,28 @@ const samplingFit = z.object({
   outputs: z.array(variableSchema).min(1).max(100),
 });
 let sampleModels: { key: string; models: ResponseModel[] } | undefined;
-type FittedStudy = ReturnType<typeof fitStudyWithValidation>;
-let fitted:
-  | (FittedStudy & { key: string; modelKey: string; revision: string })
-  | undefined;
+type FittedStudy = ReturnType<typeof fitStudyWithValidation> & {
+  modelKey: string;
+  revision: string;
+};
+let fitted: (FittedStudy & { key: string }) | undefined;
+let auxiliaryFit: FittedStudy | undefined;
+function getAnalysisFit(
+  study: Study,
+  dataset: Dataset,
+  progress: (update: unknown) => void,
+) {
+  const modelKey = modelKeyFor(study);
+  if (fitted?.modelKey === modelKey) return fitted;
+  if (auxiliaryFit?.modelKey === modelKey) return auxiliaryFit;
+  return (auxiliaryFit = {
+    ...fitStudyWithValidation(study, dataset, (current, total) =>
+      progress({ current, total }),
+    ),
+    modelKey,
+    revision: crypto.randomUUID(),
+  });
+}
 function modelKeyFor(study: ReturnType<typeof studySchema.parse>) {
   const plan = buildStudyPlan(study);
   return JSON.stringify([
@@ -163,17 +183,7 @@ self.onmessage = async ({ data }) => {
     } else if (op === "uncertainty") {
       const dataset = datasetSchema.parse(payload.dataset);
       checkStudy(study, dataset, false);
-      const modelKey = modelKeyFor(study);
-      const cached = fitted;
-      const fit =
-        cached && cached.modelKey === modelKey
-          ? cached
-          : {
-              ...fitStudyWithValidation(study, dataset, (current, total) =>
-                progress({ current, total }),
-              ),
-              revision: crypto.randomUUID(),
-            };
+      const fit = getAnalysisFit(study, dataset, progress);
       result = {
         ...analyseStudy(study, fit.models, payload),
         report: fit.report,
@@ -194,13 +204,7 @@ self.onmessage = async ({ data }) => {
       const { retained } = selectRegions(domain);
       if (!retained.length)
         throw new Error("No eligible regions for the selected domain.");
-      const match = fitted;
-      const models =
-        match && match.modelKey === modelKeyFor(study)
-          ? match.models
-          : fitStudyWithValidation(study, settings.dataset, (current, total) =>
-              progress({ current, total }),
-            ).models;
+      const { models } = getAnalysisFit(study, settings.dataset, progress);
       const budget = Math.max(
         retained.length,
         Math.min(4096, Math.max(512, settings.count * 15)),

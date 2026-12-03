@@ -530,20 +530,6 @@ const figure = computed<QueryFigureData>(() => {
               <col class="heatmap-row-axis" />
               <col v-for="(_, j) in columnVariable.states" :key="j" />
             </colgroup>
-            <thead>
-              <tr>
-                <td colspan="2"></td>
-                <th
-                  v-for="(_, j) in columnVariable.states"
-                  :key="j"
-                  scope="col"
-                >
-                  <span :title="stateLabel(columnVariable, j)">{{
-                    stateLabel(columnVariable, j)
-                  }}</span>
-                </th>
-              </tr>
-            </thead>
             <tbody>
               <tr
                 v-for="i in rowVariable.states.map(
@@ -592,6 +578,18 @@ const figure = computed<QueryFigureData>(() => {
               </tr>
             </tbody>
             <tfoot>
+              <tr>
+                <td colspan="2"></td>
+                <th
+                  v-for="(_, j) in columnVariable.states"
+                  :key="j"
+                  scope="col"
+                >
+                  <span :title="stateLabel(columnVariable, j)">{{
+                    stateLabel(columnVariable, j)
+                  }}</span>
+                </th>
+              </tr>
               <tr>
                 <td colspan="2"></td>
                 <th :colspan="columnVariable.states.length">
