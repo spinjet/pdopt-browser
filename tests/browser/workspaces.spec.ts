@@ -312,13 +312,11 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   expect(graph.startXs).toHaveLength(3);
   expect(new Set(graph.startXs).size).toBe(3);
   expect(graph.edgeCount).toBe(12);
-  const [name, evidenceLine, firstState] = graph.lines;
+  const [name, evidenceLine] = graph.lines;
   expect(name).toMatchObject({ text: "Failure", weight: "bold" });
   expect(evidenceLine.text).toContain("{Passes}");
-  expect(firstState.text).toContain("Fails:");
-  expect(firstState.y - evidenceLine.y).toBeGreaterThan(
-    evidenceLine.y - name.y,
-  );
+  expect(graph.lines).toHaveLength(2);
+  expect(networkSvg).toContain('fill="#426b81"');
   await networkExport
     .getByRole("button", { name: "Close", exact: true })
     .click();
@@ -714,8 +712,23 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await page.getByRole("button", { name: "Run selected query" }).click();
   await page.getByRole("button", { name: "3D view" }).click();
   const cube = page.getByRole("region", { name: "Rotatable probability cube" });
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
-  const point = cube.locator('[data-cube-cell="0"]');
+  const cellIndices = () =>
+    cube
+      .locator("[data-cube-cell]")
+      .evaluateAll((faces) =>
+        [
+          ...new Set(
+            faces.map((face) => Number(face.getAttribute("data-cube-cell"))),
+          ),
+        ].sort(),
+      );
+  expect(await cellIndices()).toHaveLength(7);
+  const display = page.getByRole("combobox", { name: "Cube display" });
+  await expect(display).toHaveValue("solid");
+  await display.selectOption("slice");
+  const slice = page.getByRole("combobox", { name: "Slice value" });
+  await slice.selectOption({ label: "No" });
+  const point = cube.locator('[data-cube-cell="0"]').first();
   const sidebar = page.getByRole("complementary", { name: "3D view controls" });
   await expect(
     page.getByRole("combobox", { name: "Rows", exact: true }),
@@ -731,7 +744,12 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   expect((await sidebar.boundingBox())!.x).toBeGreaterThan(
     cubeBounds.x + cubeBounds.width,
   );
-  await point.hover();
+  await point.dispatchEvent("pointermove", {
+    bubbles: true,
+    pointerType: "mouse",
+    clientX: 300,
+    clientY: 300,
+  });
   const tooltip = cube.getByRole("tooltip");
   await expect(tooltip).toContainText("X · Material");
   await expect(tooltip).toContainText("Aluminium");
@@ -740,35 +758,37 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await expect(tooltip).toContainText("Z · Failure");
   await expect(tooltip).toContainText("No");
   await expect(tooltip).toContainText("6.250%");
+  await display.selectOption("solid");
   const threshold = sidebar.getByRole("slider", {
     name: "Minimum joint probability",
   });
   for (let i = 0; i < 5; i++) await threshold.press("PageUp");
   await expect(threshold).toHaveAttribute("aria-valuetext", "9.375%");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(6);
+  expect(await cellIndices()).toHaveLength(6);
   await threshold.press("End");
   await expect(threshold).toHaveAttribute("aria-valuetext", "18.750%");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  expect(await cellIndices()).toHaveLength(2);
   await expect(point).toHaveCount(0);
   await threshold.press("Home");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
-  const initial = await point.getAttribute("cx");
+  expect(await cellIndices()).toHaveLength(7);
+  await display.selectOption("slice");
+  const initial = await point.getAttribute("points");
   await cube.dispatchEvent("wheel", { deltaY: -120 });
   await expect(sidebar.getByRole("slider", { name: "Zoom" })).not.toHaveValue(
     "1",
   );
-  await expect(point).not.toHaveAttribute("cx", initial!);
+  await expect(point).not.toHaveAttribute("points", initial!);
   await expect(tooltip).toBeHidden();
   await sidebar.getByRole("button", { name: "Reset view" }).click();
-  await expect(point).toHaveAttribute("cx", initial!);
+  await expect(point).toHaveAttribute("points", initial!);
   await cube.press("+");
   await expect(sidebar.getByRole("slider", { name: "Zoom" })).toHaveValue(
     "1.1",
   );
-  const start = await point.getAttribute("cx");
+  const start = await point.getAttribute("points");
   await cube.press("ArrowRight");
-  await expect(point).not.toHaveAttribute("cx", start!);
-  const beforeDrag = await point.getAttribute("cx");
+  await expect(point).not.toHaveAttribute("points", start!);
+  const beforeDrag = await point.getAttribute("points");
   await cube.scrollIntoViewIfNeeded();
   const bounds = (await cube.boundingBox())!;
   const y = Math.min(bounds.y + 120, page.viewportSize()!.height - 100);
@@ -776,23 +796,15 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await page.mouse.down();
   await page.mouse.move(bounds.x + 260, y + 20);
   await page.mouse.up();
-  await expect(point).not.toHaveAttribute("cx", beforeDrag!);
-  const rotated = await point.getAttribute("cx");
+  await expect(point).not.toHaveAttribute("points", beforeDrag!);
+  const rotated = await point.getAttribute("points");
 
   const normal = sidebar.getByRole("combobox", { name: "Slice normal" });
-  const slice = sidebar.getByRole("combobox", { name: "Slice value" });
-  const sliceOnly = sidebar.getByRole("checkbox", {
-    name: "Show selected slice only",
-  });
-  const plane = cube.locator("[data-cube-slice]");
-  const defaultPlane = await plane.getAttribute("points");
   await normal.selectOption({ label: "X · Material" });
   await slice.selectOption({ label: "Steel" });
-  await sliceOnly.check();
-  await expect(plane).not.toHaveAttribute("points", defaultPlane!);
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  expect(await cellIndices()).toEqual([2, 3, 6, 7]);
   await expect(point).toHaveCount(0);
-  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(1);
+  expect(await cellIndices()).toContain(2);
   await page.getByRole("button", { name: "Diagram", exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "Material", exact: true }),
@@ -801,16 +813,17 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await expect(normal).toHaveValue("0");
   await normal.selectOption({ label: "Y · Load" });
   await slice.selectOption({ label: "Low" });
-  await expect(cube.locator('[data-cube-cell="4"]')).toHaveCount(1);
+  expect(await cellIndices()).toContain(4);
   await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(0);
   await normal.selectOption({ label: "Z · Failure" });
   await slice.selectOption({ label: "Yes" });
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  expect(await cellIndices()).toEqual([1, 3, 5, 7]);
   await threshold.press("End");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(1);
+  expect(await cellIndices()).toEqual([1]);
   const exportedX = await cube
     .locator('[data-cube-cell="1"]')
-    .getAttribute("cx");
+    .first()
+    .getAttribute("points");
   await page
     .getByRole("button", { name: "Export figure", exact: true })
     .click();
@@ -820,8 +833,10 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   const svg = await readFile((await (await download).path())!, "utf8");
   expect(svg).toContain("3D joint probability cube");
   expect(svg).toContain("Failure = Yes");
-  expect(svg).toContain(`data-cube-cell="1" cx="${exportedX}"`);
-  expect(svg.match(/data-cube-cell=/g)).toHaveLength(1);
+  expect(svg).toContain(`data-cube-cell="1" points="${exportedX}"`);
+  expect(new Set(svg.match(/data-cube-cell="\d+"/g))).toEqual(
+    new Set(['data-cube-cell="1"']),
+  );
   expect(svg).toContain("18.750%");
   await figure
     .getByRole("combobox", { name: "Figure format" })
@@ -840,12 +855,12 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   ).toHaveValue("1");
   await expect(page.locator(".joint-heatmap [data-cell]")).toHaveCount(4);
   await page.getByRole("button", { name: "3D view" }).click();
-  await page
-    .getByRole("checkbox", { name: "Show selected slice only" })
-    .uncheck();
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  await display.selectOption("solid");
+  expect(await cellIndices()).toHaveLength(2);
   await threshold.press("Home");
-  await expect(point).toHaveAttribute("cx", rotated!);
+  await display.selectOption("slice");
+  await slice.selectOption({ label: "No" });
+  await expect(point).toHaveAttribute("points", rotated!);
 });
 
 test("shows and exports 1D and 2D marginals under the original query evidence", async ({

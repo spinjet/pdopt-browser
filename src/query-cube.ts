@@ -15,6 +15,7 @@ export const cubeAxisOrder = [1, 0, 2] as const;
 export const cubeAxisColours = ["#176080", "#32745e", "#895a37"] as const;
 export const cubePlotSize = 440;
 export type CubeNormal = 0 | 1 | 2;
+export type CubeMode = "solid" | "cutaway" | "slice";
 
 export interface CubeFigure {
   kind: "cube";
@@ -25,7 +26,8 @@ export interface CubeFigure {
   minProbability: number;
   normal: CubeNormal;
   sliceIndex: number;
-  sliceOnly: boolean;
+  mode: CubeMode;
+  cutSide: "low" | "high";
   rotation: CubeRotation;
   zoom: number;
 }
@@ -79,37 +81,72 @@ export function cubeScene(data: CubeFigure) {
       .filter((bit) => !(i & bit))
       .map((bit) => [start, projected[i ^ bit]]),
   );
-  const strata = (index: number, count: number) => (index + 0.5) / count - 0.5;
-  const position = strata(
-    data.sliceIndex,
-    data.axes[data.normal].states.length,
+  const counts = data.axes.map((axis) => axis.states.length);
+  const strides = data.axes.map(({ index }) =>
+    data.shape.slice(index + 1).reduce((product, count) => product * count, 1),
   );
-  const plane = corners.filter((corner) => corner[data.normal] < 0);
-  // The corner enumeration follows binary order. Swap the last two to walk
-  // around the plane so the outline does not cross itself.
-  [plane[2], plane[3]] = [plane[3], plane[2]];
-  for (const corner of plane) corner[data.normal] = position;
-  const points = [];
-  for (const [index, probability] of data.probabilities.entries()) {
-    if (probability <= 0 || probability < data.minProbability) continue;
+  const visible = data.probabilities.map((probability, index) => {
+    if (probability <= 0 || probability < data.minProbability) return false;
+    const originalAxis = data.axes[data.normal].index;
+    const state =
+      Math.floor(index / strides[data.normal]) % data.shape[originalAxis];
+    if (data.mode === "slice") return state === data.sliceIndex;
+    if (data.mode === "cutaway")
+      return data.cutSide === "high"
+        ? state <= data.sliceIndex
+        : state >= data.sliceIndex;
+    return true;
+  });
+  const forward = [sinYaw * cosPitch, sinPitch, cosYaw * cosPitch];
+  const faces = [];
+  for (const [index, shown] of visible.entries()) {
+    if (!shown) continue;
     const states = cubeStateIndices(data, index);
-    const inSlice = states[data.normal] === data.sliceIndex;
-    if (data.sliceOnly && !inSlice) continue;
-    const [x, y, z] = states.map((state, axis) =>
-      strata(state, data.axes[axis].states.length),
-    );
-    points.push({ ...project([x, y, z]), states, inSlice, probability, index });
+    for (const axis of [0, 1, 2]) {
+      if (Math.abs(forward[axis]) < 1e-8) continue;
+      const side = forward[axis] > 0 ? 1 : -1;
+      const neighbor = states[axis] + side;
+      if (
+        neighbor >= 0 &&
+        neighbor < counts[axis] &&
+        visible[index + side * strides[axis]]
+      )
+        continue;
+      const sides = [0, 1, 2].filter((dimension) => dimension !== axis);
+      const polygon = [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ].map(([u, v]) => {
+        const corner = states.map(
+          (state, dimension) =>
+            (state +
+              (dimension === axis
+                ? Number(side > 0)
+                : dimension === sides[0]
+                  ? u
+                  : v)) /
+              counts[dimension] -
+            0.5,
+        ) as Point3;
+        return project(corner);
+      });
+      const depth = polygon.reduce((sum, vertex) => sum + vertex.depth, 0) / 4;
+      faces.push({
+        index,
+        states,
+        polygon,
+        depth,
+        probability: data.probabilities[index],
+      });
+    }
   }
-  points.sort((a, b) => a.depth - b.depth);
+  faces.sort((a, b) => a.depth - b.depth);
   return {
     edges,
-    plane: plane.map(project),
     origin: projected[0],
     axisEnds: [projected[4], projected[2], projected[1]],
-    radius: Math.max(
-      1.3,
-      Math.min(10, (92 * data.zoom) / Math.max(...data.shape)),
-    ),
-    points,
+    faces,
   };
 }

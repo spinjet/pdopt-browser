@@ -104,6 +104,13 @@ self.onmessage = async ({ data }) => {
                   .min(graphSpacing.betweenRanks.min)
                   .max(graphSpacing.betweenRanks.max),
                 noNodeColours: z.boolean(),
+                detailIds: z.array(z.string()).max(100).optional(),
+                showEvidence: z.boolean().optional(),
+                probabilityBars: z.boolean().optional(),
+                routing: z.enum(["curved", "straight"]).optional(),
+                edgeWidth: z.number().min(0.5).max(5).optional(),
+                headSpacing: z.number().min(3).max(30).optional(),
+                tailSpacing: z.number().min(3).max(30).optional(),
                 showNodeDetails: z
                   .boolean()
                   .default(defaultGraphAppearance.showNodeDetails),
