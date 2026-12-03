@@ -7,6 +7,8 @@ import {
   cubePointValues,
   defaultCubeRotation,
   type CubeNormal,
+  type CubeMode,
+  cubeScene,
   type CubeFigure,
   type CubeRotation,
 } from "./query-cube";
@@ -24,7 +26,9 @@ const props = defineProps<{
 }>();
 const rotation = defineModel<CubeRotation>("rotation", { required: true });
 const zoom = defineModel<number>("zoom", { required: true });
-const sliceOnly = defineModel<boolean>("sliceOnly", { required: true });
+const mode = defineModel<CubeMode>("mode", { required: true });
+const cutSide = defineModel<"low" | "high">("cutSide", { required: true });
+const empty = computed(() => !cubeScene(props.data).faces.length);
 const thresholdPercentOfMax = defineModel<number>("thresholdPercentOfMax", {
   required: true,
 });
@@ -178,49 +182,76 @@ function keyboard(event: KeyboardEvent) {
     </div>
     <aside class="cube-sidebar" aria-label="3D view controls">
       <fieldset>
-        <legend>Slice</legend>
+        <legend>Display</legend>
         <label class="field">
-          Slice normal
-          <select
-            :value="data.normal"
-            @change="
-              emit(
-                'normal',
-                Number(
-                  ($event.target as HTMLSelectElement).value,
-                ) as CubeNormal,
-              )
-            "
-          >
-            <option
-              v-for="(axis, index) in data.axes"
-              :key="axis.index"
-              :value="index"
-            >
-              {{ cubeAxisNames[index] }} · {{ axis.label }}
-            </option>
+          Cube display
+          <select v-model="mode">
+            <option value="solid">Solid cube</option>
+            <option value="cutaway">Cutaway</option>
+            <option value="slice">Single slice</option>
           </select>
         </label>
-        <label class="field">
-          Slice value
-          <select
-            :value="data.sliceIndex"
-            @change="
-              emit('slice', Number(($event.target as HTMLSelectElement).value))
-            "
-          >
-            <option
-              v-for="(state, index) in normalAxis.states"
-              :key="index"
-              :value="index"
+        <template v-if="mode !== 'solid'">
+          <label class="field">
+            Slice normal
+            <select
+              :value="data.normal"
+              @change="
+                emit(
+                  'normal',
+                  Number(
+                    ($event.target as HTMLSelectElement).value,
+                  ) as CubeNormal,
+                )
+              "
             >
-              {{ state }}
-            </option>
-          </select>
-        </label>
-        <label class="check">
-          <input v-model="sliceOnly" type="checkbox" />Show selected slice only
-        </label>
+              <option
+                v-for="(axis, index) in data.axes"
+                :key="axis.index"
+                :value="index"
+              >
+                {{ cubeAxisNames[index] }} · {{ axis.label }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            Slice value
+            <select
+              :value="data.sliceIndex"
+              @change="
+                emit(
+                  'slice',
+                  Number(($event.target as HTMLSelectElement).value),
+                )
+              "
+            >
+              <option
+                v-for="(state, index) in normalAxis.states"
+                :key="index"
+                :value="index"
+              >
+                {{ state }}
+              </option>
+            </select>
+          </label>
+          <label v-if="mode === 'cutaway'" class="field">
+            Remove layers from
+            <select v-model="cutSide">
+              <option value="high">High end</option>
+              <option value="low">Low end</option>
+            </select>
+          </label>
+        </template>
+        <p v-if="empty" role="status">
+          No positive-probability cells in this view meet the cutoff.
+        </p>
+        <button
+          v-if="empty && thresholdPercentOfMax"
+          type="button"
+          @click="thresholdPercentOfMax = 0"
+        >
+          Clear threshold
+        </button>
       </fieldset>
       <fieldset>
         <legend>View</legend>
