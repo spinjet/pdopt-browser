@@ -586,6 +586,9 @@ test("fits a full-domain study without running inference and reopens its result"
   await page
     .getByRole("button", { name: "Load cantilever beam example" })
     .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Cantilever example ready",
+  );
   await page.getByRole("tab", { name: "Optimisation Study" }).click();
   await page.getByRole("button", { name: "New study" }).click();
   await page.getByRole("button", { name: "Review and fit surrogates" }).click();
@@ -606,13 +609,11 @@ test("fits a full-domain study without running inference and reopens its result"
     domain: "full",
     evaluationBudget: 32,
   });
-  await page
-    .getByTestId("project-file")
-    .setInputFiles({
-      name: "study.json",
-      mimeType: "application/json",
-      buffer,
-    });
+  await page.getByTestId("project-file").setInputFiles({
+    name: "study.json",
+    mimeType: "application/json",
+    buffer,
+  });
   await expect(
     page.getByText("Project and dataset opened.", { exact: true }),
   ).toBeVisible();

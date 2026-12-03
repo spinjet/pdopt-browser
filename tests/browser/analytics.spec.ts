@@ -44,9 +44,7 @@ test("resamples observed designs, saves a named source and compares it with the 
     "512 of 512 selected",
   );
   await analytics.getByRole("button", { name: "Scatter", exact: true }).click();
-  await expect(
-    analytics.getByLabel("Source comparison chart"),
-  ).toBeVisible();
+  await expect(analytics.getByLabel("Source comparison chart")).toBeVisible();
   await analytics.getByRole("button", { name: "Table", exact: true }).click();
   await expect(
     analytics.getByRole("region", { name: "Analytics table" }),
@@ -60,6 +58,9 @@ test("shortlists designs from a seeded pool in a query-free study", async ({
   await page
     .getByRole("button", { name: "Load cantilever beam example" })
     .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Cantilever example ready",
+  );
   await page.getByRole("tab", { name: "Optimisation Study" }).click();
   await page.getByRole("button", { name: "New study" }).click();
   await page.getByRole("tab", { name: "Sampling", exact: true }).click();

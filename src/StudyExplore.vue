@@ -17,6 +17,7 @@ const baseSelection = ref<Set<string>>();
 const brushes = ref<Record<string, Brush | undefined>>({});
 const selectedOnly = ref(true);
 const page = ref(0);
+const outsideOnly = ref(false);
 const candidateFilter = ref<"feasible" | "violated" | "unevaluable">(
   "feasible",
 );
@@ -158,15 +159,17 @@ const selection = computed(() => {
       .map((d) => d.id),
   );
 });
-const table = computed(() =>
-  candidateFilter.value !== "feasible"
-    ? props.run.designs.filter(
-        (d) => d.predicted.status.toLowerCase() === candidateFilter.value,
-      )
-    : plotted.value.filter(
-        (d) => !selectedOnly.value || selection.value.has(d.id),
-      ),
-);
+const table = computed(() => {
+  const rows =
+    candidateFilter.value !== "feasible"
+      ? props.run.designs.filter(
+          (d) => d.predicted.status.toLowerCase() === candidateFilter.value,
+        )
+      : plotted.value.filter(
+          (d) => !selectedOnly.value || selection.value.has(d.id),
+        );
+  return outsideOnly.value ? rows.filter((row) => row.outsideRetained) : rows;
+});
 const shown = computed(() =>
   table.value.slice(page.value * pageSize, (page.value + 1) * pageSize),
 );
@@ -396,6 +399,13 @@ function dragMove(event: PointerEvent) {
             <option value="violated">Violated</option>
             <option value="unevaluable">Unevaluable</option>
           </select>
+        </label>
+        <label
+          v-if="run.designs.some((row) => row.outsideRetained)"
+          class="check"
+        >
+          <input v-model="outsideOnly" type="checkbox" @change="page = 0" />
+          Outside retained cells only
         </label>
         <label v-if="candidateFilter === 'feasible'" class="check"
           ><input

@@ -2377,3 +2377,16 @@ footer {
   text-align: center;
   font-weight: 600;
 }
+
+.analysis-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-block: 0.5rem;
+}
+.analytics-distribution {
+  overflow: auto;
+}
+.analytics-distribution meter {
+  inline-size: min(14vw, 9rem);
+}

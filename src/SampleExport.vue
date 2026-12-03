@@ -69,9 +69,9 @@ watch([method, () => st.dataset?.hash, () => props.groupId], () => {
 function selectedObserved() {
   if (!st.dataset || !observedSource.value || !readyToDraw.value) return;
   const indices = observedSource.value.draw(count.value, seed.value);
-  const rows = observedRows(st.resultSnapshot!, st.dataset);
   const axes = datasetAxes(st.resultSnapshot!, st.dataset);
-  return { axes, rows: indices.map((i) => rows[i]), seed: seed.value, indices };
+  const rows = observedRows(st.resultSnapshot!, st.dataset, axes, indices);
+  return { axes, rows, seed: seed.value, indices };
 }
 function analytics() {
   const data = augmented.value ?? sample.value;
@@ -185,7 +185,7 @@ async function run() {
       if (!data) return;
       const csv = [
         ["Source row", ...data.axes.map(({ label }) => label)],
-        ...data.rows.map((row, i) => [data.indices[i] + 1, ...row]),
+        ...data.indices.map((index) => [index + 1, ...st.dataset!.rows[index]]),
       ]
         .map((row) => row.map(csvCell).join(","))
         .join("\r\n");

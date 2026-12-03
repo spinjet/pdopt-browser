@@ -58,7 +58,7 @@ test("replace, save and remap sources before explicitly reviewing incompatible r
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   const path = (await (await download).path())!;
   const saved: Project = JSON.parse(await readFile(path, "utf-8"));
-  expect(saved.schemaVersion).toBe(6);
+  expect(saved.schemaVersion).toBe(7);
   expect(saved.edges).toEqual(original.edges);
   expect(saved.queryGroups[0]).toMatchObject(original.queryGroups[0]);
   expect(saved.cpts).toEqual([]);

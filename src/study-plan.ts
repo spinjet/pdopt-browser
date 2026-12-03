@@ -155,6 +155,7 @@ export function buildStudyPlan(study: Study) {
   }
   for (const id of [
     ...objectives.map((v) => v.id),
+    ...(study.analysisOutputs ?? []),
     ...constraints.flatMap((c) => c.references),
   ])
     requireValue(id);

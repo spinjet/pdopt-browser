@@ -24,7 +24,9 @@ import {
   type ResponseModel,
 } from "./study-model";
 import { searchStudy } from "./study-search";
-import { shortlist } from "./study-shortlist";
+import { shortlist, shortlistCandidates } from "./study-shortlist";
+import { analyseStudy } from "./study-analysis";
+import { buildStudyPlan } from "./study-plan";
 
 import { z } from "zod";
 import { MAX_VISUAL_SAMPLES } from "./sampling";
@@ -38,7 +40,25 @@ const samplingFit = z.object({
   outputs: z.array(variableSchema).min(1).max(100),
 });
 let sampleModels: { key: string; models: ResponseModel[] } | undefined;
-let fitted: { key: string; models: ResponseModel[] } | undefined;
+type FittedStudy = ReturnType<typeof fitStudyWithValidation>;
+let fitted:
+  | (FittedStudy & { key: string; modelKey: string; revision: string })
+  | undefined;
+function modelKeyFor(study: ReturnType<typeof studySchema.parse>) {
+  const plan = buildStudyPlan(study);
+  return JSON.stringify([
+    study.sourceHash,
+    study.snapshot.missingTokens,
+    study.validationSeed,
+    study.designIdColumn,
+    plan.models.map(({ response, predictors, estimator }) => [
+      response,
+      predictors,
+      estimator,
+    ]),
+    plan.constraints.map(({ definition }) => definition),
+  ]);
+}
 self.onmessage = async ({ data }) => {
   const { id, op, payload } = data;
   const progress = (update: unknown) =>
@@ -130,13 +150,35 @@ self.onmessage = async ({ data }) => {
       fitted = undefined;
       const dataset = datasetSchema.parse(payload.dataset);
       checkStudy(study, dataset);
-      const { models, report } = fitStudyWithValidation(
-        study,
-        dataset,
-        (current, total) => progress({ current, total }),
+      const fit = fitStudyWithValidation(study, dataset, (current, total) =>
+        progress({ current, total }),
       );
-      fitted = { key: payload.key, models };
-      result = report;
+      fitted = {
+        ...fit,
+        key: payload.key,
+        modelKey: modelKeyFor(study),
+        revision: crypto.randomUUID(),
+      };
+      result = { report: fit.report, revision: fitted.revision };
+    } else if (op === "uncertainty") {
+      const dataset = datasetSchema.parse(payload.dataset);
+      checkStudy(study, dataset, false);
+      const modelKey = modelKeyFor(study);
+      const cached = fitted;
+      const fit =
+        cached && cached.modelKey === modelKey
+          ? cached
+          : {
+              ...fitStudyWithValidation(study, dataset, (current, total) =>
+                progress({ current, total }),
+              ),
+              revision: crypto.randomUUID(),
+            };
+      result = {
+        ...analyseStudy(study, fit.models, payload),
+        report: fit.report,
+        fittedRevision: fit.revision,
+      };
     } else if (op === "shortlist") {
       const settings = z
         .object({
@@ -146,15 +188,16 @@ self.onmessage = async ({ data }) => {
           domain: z.enum(["full", "reduced"]),
         })
         .parse(payload);
-      checkStudy(study, settings.dataset);
+      checkStudy(study, settings.dataset, false);
       const domain =
         settings.domain === "full" ? fullDomainStudy(study) : study;
       const { retained } = selectRegions(domain);
       if (!retained.length)
         throw new Error("No eligible regions for the selected domain.");
+      const match = fitted;
       const models =
-        fitted && fitted.key === payload.key
-          ? fitted.models
+        match && match.modelKey === modelKeyFor(study)
+          ? match.models
           : fitStudyWithValidation(study, settings.dataset, (current, total) =>
               progress({ current, total }),
             ).models;
@@ -162,14 +205,13 @@ self.onmessage = async ({ data }) => {
         retained.length,
         Math.min(4096, Math.max(512, settings.count * 15)),
       );
-      const pool = searchStudy(
+      const pool = shortlistCandidates(
         domain,
         retained,
         models,
-        progress,
         budget,
         settings.seed,
-      ).designs;
+      );
       result = {
         pool: pool.length,
         designs: shortlist(study, settings.dataset, pool, settings.count),

@@ -22,7 +22,7 @@ const input = computed<AnalyticsTable | undefined>(() => {
     id: "input",
     name: st.dataset.name,
     axes,
-    rows: observedRows(st.project, st.dataset).map((row, index) => ({
+    rows: observedRows(st.project, st.dataset, axes).map((row, index) => ({
       id: String(index + 1),
       values: Object.fromEntries(axes.map(({ id }, i) => [id, row[i]])),
     })),

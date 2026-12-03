@@ -11,15 +11,35 @@ import { encode } from "./processing";
 import type { PlotAxis } from "./study-plot";
 
 export function datasetAxes(
-  project: Pick<Project, "variables">,
+  project: Pick<Project, "variables" | "missingTokens">,
   dataset: Dataset,
 ) {
+  const missing = new Set(["", ...project.missingTokens]);
+  const variables = new Map(
+    project.variables.filter((v) => v.columnId).map((v) => [v.columnId, v]),
+  );
   return dataset.headers.map((label, index): PlotAxis => {
-    const v = project.variables.find((item) => item.columnId === "c" + index);
+    const v = variables.get("c" + index);
+    let categories = v?.representation === "categorical" ? v.states : undefined;
+    if (
+      !v &&
+      dataset.rows.some(
+        (row) =>
+          !missing.has(row[index]) && !Number.isFinite(Number(row[index])),
+      )
+    ) {
+      const unique = new Set<string>();
+      for (const row of dataset.rows) {
+        const value = row[index];
+        if (value !== undefined && !missing.has(value)) unique.add(value);
+        if (unique.size >= 100) break;
+      }
+      categories = [...unique];
+    }
     return {
       id: v?.id ?? "column:" + label,
       label: v?.label ?? label,
-      categories: v?.representation === "categorical" ? v.states : undefined,
+      categories,
     };
   });
 }
@@ -27,20 +47,19 @@ export function datasetAxes(
 export function observedRows(
   project: Pick<Project, "missingTokens" | "variables">,
   dataset: Dataset,
+  axes = datasetAxes(project, dataset),
+  indices?: number[],
 ) {
   const missing = new Set(["", ...project.missingTokens]);
-  const textColumns = new Set(
-    project.variables
-      .filter((v) => v.representation === "categorical")
-      .map((v) => Number(v.columnId.slice(1))),
-  );
-  return dataset.rows.map((row) =>
+  const convert = (row: string[]) =>
     row.map((raw, i): StudyValue => {
       if (missing.has(raw)) return "";
       const numeric = Number(raw);
-      return !textColumns.has(i) && Number.isFinite(numeric) ? numeric : raw;
-    }),
-  );
+      return !axes[i].categories && Number.isFinite(numeric) ? numeric : raw;
+    });
+  return indices
+    ? indices.map((index) => convert(dataset.rows[index]))
+    : dataset.rows.map(convert);
 }
 
 export function observedPosterior(

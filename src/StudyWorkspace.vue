@@ -14,18 +14,20 @@ import {
 } from "./study";
 import StudySetup from "./StudySetup.vue";
 import StudyExplore from "./StudyExplore.vue";
+import UncertaintyStudy from "./UncertaintyStudy.vue";
 import StudyValidationReportPanel from "./StudyValidationReport.vue";
 import type { StudyValidationReport } from "./study-model";
 
 const st = useProject();
 const study = computed(() => st.project.study);
-const view = defineModel<"setup" | "run" | "explore">("view", {
+const view = defineModel<"setup" | "run" | "explore" | "uncertainty">("view", {
   required: true,
 });
 const views = [
   { id: "setup", label: "Setup" },
   { id: "run", label: "Run" },
   { id: "explore", label: "Explore" },
+  { id: "uncertainty", label: "Uncertainty and sensitivity" },
 ] as const;
 const task = ref<"counts" | "diagnostic" | "fit" | "search">();
 const error = ref("");
@@ -55,6 +57,21 @@ const comparisonPoints = computed(() =>
       })),
   ),
 );
+function bestObjective(result: StudyRun, id: string) {
+  const direction = inspectedStudy.value?.nodes[id]?.objective;
+  let best: number | undefined;
+  for (const row of result.designs) {
+    const value = row.predicted.outputs[id];
+    if (
+      row.predicted.feasible &&
+      typeof value === "number" &&
+      (best === undefined ||
+        (direction === "min" ? value < best : value > best))
+    )
+      best = value;
+  }
+  return best === undefined ? "Unavailable" : Number(best.toPrecision(6));
+}
 function loadArchive(id: string) {
   const archive = st.project.studyArchives?.find((entry) => entry.id === id);
   if (!archive) return;
@@ -229,14 +246,17 @@ async function fit() {
   fitKey.value = "";
   estimate.value = undefined;
   resetProgress();
-  const values = await request<StudyValidationReport>("fit", {
+  const values = await request<{
+    report: StudyValidationReport;
+    revision: string;
+  }>("fit", {
     dataset: toRaw(st.dataset),
   });
   if (values) {
-    report.value = values;
-    estimate.value = values.validation;
+    report.value = values.report;
+    estimate.value = values.report.validation;
     fitKey.value = key.value;
-    fittedRevision.value = crypto.randomUUID();
+    fittedRevision.value = values.revision;
   }
 }
 async function search() {
@@ -326,7 +346,9 @@ function percentOfRange(ratio: number | null) {
       </div>
       <button
         @click="newStudy"
-        :disabled="!!task || !st.dataset || !st.project.variables.length"
+        :disabled="
+          !!task || st.busy || !st.dataset || !st.project.variables.length
+        "
       >
         New study
       </button>
@@ -620,7 +642,17 @@ function percentOfRange(ratio: number | null) {
             result.domain === "full" ? "Full domain" : "Query-reduced domain"
           }}
           · {{ result.summary?.feasible }} of
-          {{ result.designs.length }} feasible
+          {{ result.designs.length }} feasible ({{
+            result.designs.length
+              ? (
+                  (100 * (result.summary?.feasible ?? 0)) /
+                  result.designs.length
+                ).toFixed(1)
+              : 0
+          }}%)
+          <span v-for="axis in comparisonAxes" :key="axis.id">
+            · Best {{ axis.label }} {{ bestObjective(result, axis.id) }}</span
+          >
           <span v-if="result.domain === 'full'">
             ·
             {{
@@ -668,6 +700,11 @@ function percentOfRange(ratio: number | null) {
             ? st.dataset
             : undefined
         "
+      />
+      <UncertaintyStudy
+        v-if="view === 'uncertainty'"
+        :key="study.id"
+        :study="study"
       />
     </template>
   </main>

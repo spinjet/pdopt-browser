@@ -124,6 +124,7 @@ const projectCoreSchema = z.object({
     z.literal(4),
     z.literal(5),
     z.literal(6),
+    z.literal(7),
   ]),
   id: z.string(),
   example: z.literal("cantilever").optional(),
@@ -213,6 +214,7 @@ export const studySchema = z.object({
   coverage: finite.gt(0).max(1),
   nodes: z.record(z.string(), studyNodeSchema),
   constraints: z.array(designConstraintSchema).max(200).optional(),
+  analysisOutputs: z.array(z.string()).max(100).optional(),
   validationSeed: z.number().int().min(0).max(0xffffffff).optional(),
   designIdColumn: z
     .number()
@@ -291,7 +293,7 @@ export const analyticsTableSchema = z.object({
 });
 export type AnalyticsTable = z.infer<typeof analyticsTableSchema>;
 export const projectSchema = projectCoreSchema.extend({
-  schemaVersion: z.literal(6),
+  schemaVersion: z.literal(7),
   probabilityDecimalPlaces: z.number().int().min(0).max(8).optional(),
   heatmapPalette: z
     .enum([
@@ -361,7 +363,7 @@ export const datasetSchema = z.object({
 export type Dataset = z.infer<typeof datasetSchema>;
 export function emptyProject(): Project {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     id: crypto.randomUUID(),
     name: "Untitled network",
     variables: [],
@@ -478,9 +480,10 @@ export function validateProject(input: unknown): Project {
     "schemaVersion" in input &&
     (input.schemaVersion === 3 ||
       input.schemaVersion === 4 ||
-      input.schemaVersion === 5)
+      input.schemaVersion === 5 ||
+      input.schemaVersion === 6)
   )
-    input = { ...input, schemaVersion: 6 };
+    input = { ...input, schemaVersion: 7 };
   if (
     input &&
     typeof input === "object" &&

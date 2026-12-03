@@ -32,7 +32,7 @@ const buildCommit = import.meta.env.VITE_PDOPT_BUILD;
 const helpOpen = ref(false);
 const helpWidth = ref(380);
 const resultView = ref<"graph" | "distribution">("distribution");
-const studyView = ref<"setup" | "run" | "explore">("setup");
+const studyView = ref<"setup" | "run" | "explore" | "uncertainty">("setup");
 const helpView = computed(() => {
   if (st.activeTab === "results") return resultView.value;
   if (st.activeTab === "sampling") return "samples";

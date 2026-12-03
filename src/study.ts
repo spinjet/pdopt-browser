@@ -117,6 +117,25 @@ function initialBounds(
   );
 }
 
+export function evidenceLimit(
+  variable: Variable,
+  evidence: EvidenceValue,
+): NonNullable<StudyNode["constraint"]> {
+  if (typeof evidence === "object" && evidence.kind === "threshold")
+    return {
+      kind: "numeric",
+      operator: evidence.operator,
+      value: evidence.value,
+    };
+  const states = allowedStates(variable, evidence);
+  return isCategorical(variable)
+    ? {
+        kind: "categories",
+        values: states.map((index) => variable.states[index]),
+      }
+    : { kind: "states", states };
+}
+
 export function initialiseStudy(
   project: Project,
   joint: Pick<JointResult, "targetIds" | "shape" | "posterior"> &
@@ -173,18 +192,7 @@ export function initialiseStudy(
       }
     } else if (evidence !== undefined) {
       node.role = "response";
-      if (typeof evidence === "object" && evidence.kind === "threshold")
-        node.constraint = {
-          kind: "numeric",
-          operator: evidence.operator,
-          value: evidence.value,
-        };
-      else {
-        const states = allowedStates(v, evidence);
-        node.constraint = isCategorical(v)
-          ? { kind: "categories", values: states.map((k) => v.states[k]) }
-          : { kind: "states", states };
-      }
+      node.constraint = evidenceLimit(v, evidence);
     }
     if (
       snapshot.example === "cantilever" &&
@@ -403,7 +411,11 @@ export function studyResponses(study: Study) {
   return buildStudyPlan(study).models.map((entry) => entry.response);
 }
 
-export function checkStudy(study: Study, dataset?: Dataset) {
+export function checkStudy(
+  study: Study,
+  dataset?: Dataset,
+  requireObjective = true,
+) {
   const plan = buildStudyPlan(study);
   if (!dataset || study.sourceHash !== dataset.hash)
     throw new Error(
@@ -411,7 +423,7 @@ export function checkStudy(study: Study, dataset?: Dataset) {
     );
   if (!study.snapshot.variables.some((v) => study.nodes[v.id].role === "input"))
     throw new Error("Choose at least one design input.");
-  if (!plan.objectives.length)
+  if (requireObjective && !plan.objectives.length)
     throw new Error("Choose at least one objective.");
   if (
     study.designIdColumn !== undefined &&
@@ -542,7 +554,7 @@ export function diagnosticProbabilities<
 >(study: Study, run: (project: Project) => Promise<T>) {
   const base: Project = {
     ...study.snapshot,
-    schemaVersion: 6,
+    schemaVersion: 7,
     evidence: {},
     queryGroups: [
       { id: study.groupId, name: "Study regions", targetIds: study.targetIds },
