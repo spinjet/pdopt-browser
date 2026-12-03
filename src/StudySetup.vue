@@ -49,7 +49,9 @@ const props = defineProps<{
 const emit = defineEmits<{ counts: []; diagnostic: []; next: [] }>();
 const st = useProject();
 const flow = useVueFlow({ id: "study-graph" });
-const selected = ref(props.study.targetIds[0]);
+const selected = ref(
+  props.study.targetIds[0] ?? props.study.snapshot.variables[0]?.id,
+);
 const picking = ref(false);
 const onlyRetained = ref(true);
 const page = ref(0);
@@ -306,7 +308,7 @@ function statesBoundsMax(v: typeof variable.value, state: number) {
 </script>
 
 <template>
-  <section class="study-regions">
+  <section v-if="study.groupId" class="study-regions">
     <div class="study-toolbar">
       <label
         >Posterior coverage (%)
