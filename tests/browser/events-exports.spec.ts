@@ -481,12 +481,13 @@ test("auto layout and export use vertical hierarchy for bottom/top connections",
   }
 });
 
-test("network export applies spacing and neutral node colours to the preview and downloads", async ({
+test("network export controls node details, spacing and colours in the preview and downloads", async ({
   page,
 }) => {
   await page.goto(base);
   await openDiscreteFixture(page, (project) => {
     project.queryGroups[0].evidence = { [project.variables[1].id]: 1 };
+    project.variables[1].parameterMode = "uniform";
   });
   await openExploration(page, "Network");
   await page
@@ -513,6 +514,21 @@ test("network export applies spacing and neutral node colours to the preview and
   const initial = await currentPreview();
   expect(initial.svg).toContain('fill="#dbeafe"');
   expect(initial.svg).toContain('fill="#ffedc7"');
+  const details = dialog.getByRole("checkbox", { name: "Show node details" });
+  await expect(details).not.toBeChecked();
+  const labelText = await page.evaluate((source) => {
+    const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+    return Array.from(
+      svg.querySelectorAll("g.node text"),
+      (node) => node.textContent,
+    );
+  }, initial.svg);
+  expect(labelText.sort()).toEqual(["Failure", "Load", "Material"]);
+  const cleanDownload = page.waitForEvent("download");
+  await save.click();
+  expect(await readFile((await (await cleanDownload).path())!, "utf8")).toBe(
+    initial.svg,
+  );
 
   await dialog
     .getByRole("slider", { name: "Within-layer spacing" })
@@ -530,7 +546,13 @@ test("network export applies spacing and neutral node colours to the preview and
   const uncoloured = await currentPreview();
   expect(uncoloured.svg).not.toMatch(/#dbeafe|#ffedc7|#edf5f3|#487e79/);
   expect(uncoloured.svg).toContain('stroke="#333333"');
-  expect(uncoloured.svg).toContain("Steel");
+  expect(uncoloured.svg).not.toContain("Steel");
+  await details.check();
+  const withDetails = await currentPreview();
+  expect(withDetails.svg).toContain("Steel");
+  expect(withDetails.svg).toContain("Uniform CPT");
+  await details.uncheck();
+  expect((await currentPreview()).svg).toBe(uncoloured.svg);
   await expect(dialog.getByLabel("Evidence nodes")).toBeDisabled();
 
   const svgDownload = page.waitForEvent("download");

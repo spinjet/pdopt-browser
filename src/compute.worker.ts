@@ -104,6 +104,9 @@ self.onmessage = async ({ data }) => {
                   .min(graphSpacing.betweenRanks.min)
                   .max(graphSpacing.betweenRanks.max),
                 noNodeColours: z.boolean(),
+                showNodeDetails: z
+                  .boolean()
+                  .default(defaultGraphAppearance.showNodeDetails),
               })
               .default(defaultGraphAppearance),
             highlights: z

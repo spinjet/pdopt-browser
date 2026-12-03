@@ -7,10 +7,12 @@ export interface GraphAppearance {
   sameRank: number;
   betweenRanks: number;
   noNodeColours: boolean;
+  showNodeDetails: boolean;
 }
 
 export const defaultGraphAppearance: GraphAppearance = {
   sameRank: graphSpacing.sameRank.initial,
   betweenRanks: graphSpacing.betweenRanks.initial,
   noNodeColours: false,
+  showNodeDetails: true,
 };
