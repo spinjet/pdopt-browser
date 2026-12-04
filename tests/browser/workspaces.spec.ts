@@ -312,13 +312,125 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   expect(graph.startXs).toHaveLength(3);
   expect(new Set(graph.startXs).size).toBe(3);
   expect(graph.edgeCount).toBe(12);
-  const [name, evidenceLine, firstState] = graph.lines;
+  const [name, evidenceLine] = graph.lines;
   expect(name).toMatchObject({ text: "Failure", weight: "bold" });
   expect(evidenceLine.text).toContain("{Passes}");
-  expect(firstState.text).toContain("Fails:");
-  expect(firstState.y - evidenceLine.y).toBeGreaterThan(
-    evidenceLine.y - name.y,
+  expect(graph.lines).toHaveLength(2);
+  expect(networkSvg).toContain('fill="#426b81"');
+  const downloadGraph = async () => {
+    const pending = page.waitForEvent("download");
+    await networkExport
+      .getByRole("button", { name: "Download network image" })
+      .click();
+    return await readFile((await (await pending).path())!, "utf8");
+  };
+  const gap = await networkExport.evaluate((dialog) => {
+    const options = dialog
+      .querySelector(".graph-export-options")!
+      .getBoundingClientRect();
+    const preview = dialog
+      .querySelector(".network-image-preview")!
+      .getBoundingClientRect();
+    return preview.left - options.right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(12);
+
+  const tailSpacing = networkExport.getByRole("slider", {
+    name: "Outgoing tail spacing",
+  });
+  await tailSpacing.press("Home");
+  await expect(tailSpacing).toBeEnabled();
+  await tailSpacing.press("ArrowRight");
+  await expect(tailSpacing).toHaveValue("1");
+  const headSpacing = networkExport.getByRole("slider", {
+    name: "Incoming arrowhead spacing",
+  });
+  await expect(headSpacing).toBeEnabled();
+  await headSpacing.press("Home");
+  await expect(headSpacing).toHaveValue("0");
+  const tight = await downloadGraph();
+  const spread = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const material = Array.from(doc.querySelectorAll("g.node")).find(
+      (node) => node.querySelector("text")?.textContent === "Material",
+    );
+    const title = material?.querySelector("title")?.textContent;
+    const starts = Array.from(doc.querySelectorAll("g.edge"))
+      .filter((edge) =>
+        edge.querySelector("title")?.textContent?.startsWith(title + ":"),
+      )
+      .map((edge) =>
+        Number(
+          edge
+            .querySelector("path")
+            ?.getAttribute("d")
+            ?.match(/^M(-?[\d.]+),/)?.[1],
+        ),
+      );
+    const failure = Array.from(doc.querySelectorAll("g.node")).find(
+      (node) => node.querySelector("text")?.textContent === "Failure",
+    );
+    const failureId = failure?.querySelector("title")?.textContent;
+    const tips = Array.from(doc.querySelectorAll("g.edge"))
+      .filter(
+        (edge) =>
+          edge
+            .querySelector("title")
+            ?.textContent?.split("->")[1]
+            .split(":")[0] === failureId,
+      )
+      .map(
+        (edge) =>
+          edge.querySelector("polygon")?.getAttribute("points")?.split(" ")[1],
+      );
+    return {
+      tail: Math.max(...starts) - Math.min(...starts),
+      head: Math.hypot(
+        ...(tips[0] ?? "")
+          .split(",")
+          .map((value, i) => Number(value) - Number(tips[1]?.split(",")[i])),
+      ),
+      incoming: tips.length,
+    };
+  }, tight);
+  expect(spread.tail).toBeGreaterThan(0);
+  expect(spread.tail).toBeLessThanOrEqual(3);
+  expect(spread.incoming).toBe(2);
+  expect(spread.head).toBeLessThan(0.5);
+
+  await networkExport
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("straight");
+  const hybrid = await downloadGraph();
+  const paths = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const names = Object.fromEntries(
+      Array.from(doc.querySelectorAll("g.node")).map((node) => [
+        node.querySelector("title")?.textContent,
+        node.querySelector("text")?.textContent,
+      ]),
+    );
+    return Array.from(doc.querySelectorAll("g.edge")).map((edge) => {
+      const [source, target] = edge
+        .querySelector("title")!
+        .textContent!.split("->")
+        .map((port) => port.split(":")[0]);
+      return {
+        source: names[source],
+        target: names[target],
+        d: edge.querySelector("path")?.getAttribute("d"),
+      };
+    });
+  }, hybrid);
+  expect(paths.some(({ d }) => /^M[-\d.,]+L[-\d.,]+$/.test(d ?? ""))).toBe(
+    true,
   );
+  expect(
+    paths.find(
+      ({ source, target }) => source === "Material" && target === "Failure",
+    )?.d,
+  ).toContain("C");
+  expect(paths).toHaveLength(12);
   await networkExport
     .getByRole("button", { name: "Close", exact: true })
     .click();
@@ -522,6 +634,67 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
     ascendingX: true,
     ascendingY: true,
   });
+  const preview = figure.getByRole("img", {
+    name: "Preview of the exported query figure",
+  });
+  async function previewSvg() {
+    return decodeURIComponent(
+      (await preview.getAttribute("src"))!.split(",")[1],
+    );
+  }
+  await figure.getByRole("checkbox", { name: "Compact layout" }).check();
+  const compact = await previewSvg();
+  const viewBox = (source: string) =>
+    source
+      .match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)!
+      .slice(1)
+      .map(Number);
+  expect(viewBox(compact)[0]).toBeLessThan(viewBox(svg)[0]);
+  expect(viewBox(compact)[1]).toBeLessThan(viewBox(svg)[1]);
+  await figure.getByRole("slider", { name: "Axis names size" }).press("End");
+  await figure.getByRole("slider", { name: "Caption text size" }).press("Home");
+  const typography = await previewSvg();
+  expect(typography).toContain('data-axis-name="" font-size="23.4"');
+  expect(typography).toContain('data-figure-caption="" font-size="7.8"');
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar decimal places" })
+    .fill("0");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar thickness" })
+    .fill("20");
+  const barHeight = (source: string) =>
+    Number(source.match(/data-colorbar=""[^>]*height="([\d.]+)"/)![1]);
+  const fullBar = await previewSvg();
+  expect(fullBar).toMatch(/data-colorbar=""[^>]*width="20"/);
+  expect(fullBar).toMatch(/data-colorbar-tick=""[^>]*><tspan[^>]*>0%/);
+  const scale = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const bar = doc.querySelector("[data-colorbar]")!;
+    const title = doc.querySelector("[data-colorbar-title]")!;
+    const position = title.getAttribute("transform")!;
+    const translated = position.match(
+      /^translate\(([^,]+),([^)]+)\) rotate\(-90\)$/,
+    );
+    return {
+      title: title.textContent,
+      titleX: Number(translated?.[1]),
+      titleY: Number(translated?.[2]),
+      tickX: Number(
+        doc.querySelector("[data-colorbar-tick]")!.getAttribute("x"),
+      ),
+      barCenter:
+        Number(bar.getAttribute("y")) + Number(bar.getAttribute("height")) / 2,
+    };
+  }, fullBar);
+  expect(scale.title).toBe("Joint probability");
+  expect(scale.titleX).toBeGreaterThan(scale.tickX);
+  expect(scale.titleY).toBeCloseTo(scale.barCenter);
+  await figure.getByRole("slider", { name: "Colorbar length" }).press("Home");
+  expect(barHeight(await previewSvg())).toBeCloseTo(barHeight(fullBar) / 4);
+  await figure.getByRole("checkbox", { name: "Show colorbar" }).uncheck();
+  const withoutBar = await previewSvg();
+  expect(withoutBar).not.toContain("data-colorbar=");
+  expect(viewBox(withoutBar)[0]).toBeLessThan(viewBox(fullBar)[0]);
   await figure.getByRole("button", { name: "Close", exact: true }).click();
   await page.setViewportSize({ width: 320, height: 844 });
   const narrowBounds = (await firstCell.boundingBox())!;
@@ -713,8 +886,23 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await page.getByRole("button", { name: "Run selected query" }).click();
   await page.getByRole("button", { name: "3D view" }).click();
   const cube = page.getByRole("region", { name: "Rotatable probability cube" });
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
-  const point = cube.locator('[data-cube-cell="0"]');
+  const cellIndices = () =>
+    cube
+      .locator("[data-cube-cell]")
+      .evaluateAll((faces) =>
+        [
+          ...new Set(
+            faces.map((face) => Number(face.getAttribute("data-cube-cell"))),
+          ),
+        ].sort(),
+      );
+  expect(await cellIndices()).toHaveLength(7);
+  const display = page.getByRole("combobox", { name: "Cube display" });
+  await expect(display).toHaveValue("solid");
+  await display.selectOption("slice");
+  const slice = page.getByRole("combobox", { name: "Slice value" });
+  await slice.selectOption({ label: "No" });
+  const point = cube.locator('[data-cube-cell="0"]').first();
   const sidebar = page.getByRole("complementary", { name: "3D view controls" });
   await expect(
     page.getByRole("combobox", { name: "Rows", exact: true }),
@@ -730,7 +918,12 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   expect((await sidebar.boundingBox())!.x).toBeGreaterThan(
     cubeBounds.x + cubeBounds.width,
   );
-  await point.hover();
+  await point.dispatchEvent("pointermove", {
+    bubbles: true,
+    pointerType: "mouse",
+    clientX: 300,
+    clientY: 300,
+  });
   const tooltip = cube.getByRole("tooltip");
   await expect(tooltip).toContainText("X · Material");
   await expect(tooltip).toContainText("Aluminium");
@@ -739,35 +932,37 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await expect(tooltip).toContainText("Z · Failure");
   await expect(tooltip).toContainText("No");
   await expect(tooltip).toContainText("6.250%");
+  await display.selectOption("solid");
   const threshold = sidebar.getByRole("slider", {
     name: "Minimum joint probability",
   });
   for (let i = 0; i < 5; i++) await threshold.press("PageUp");
   await expect(threshold).toHaveAttribute("aria-valuetext", "9.375%");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(6);
+  expect(await cellIndices()).toHaveLength(6);
   await threshold.press("End");
   await expect(threshold).toHaveAttribute("aria-valuetext", "18.750%");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  expect(await cellIndices()).toHaveLength(2);
   await expect(point).toHaveCount(0);
   await threshold.press("Home");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(8);
-  const initial = await point.getAttribute("cx");
+  expect(await cellIndices()).toHaveLength(7);
+  await display.selectOption("slice");
+  const initial = await point.getAttribute("points");
   await cube.dispatchEvent("wheel", { deltaY: -120 });
   await expect(sidebar.getByRole("slider", { name: "Zoom" })).not.toHaveValue(
     "1",
   );
-  await expect(point).not.toHaveAttribute("cx", initial!);
+  await expect(point).not.toHaveAttribute("points", initial!);
   await expect(tooltip).toBeHidden();
   await sidebar.getByRole("button", { name: "Reset view" }).click();
-  await expect(point).toHaveAttribute("cx", initial!);
+  await expect(point).toHaveAttribute("points", initial!);
   await cube.press("+");
   await expect(sidebar.getByRole("slider", { name: "Zoom" })).toHaveValue(
     "1.1",
   );
-  const start = await point.getAttribute("cx");
+  const start = await point.getAttribute("points");
   await cube.press("ArrowRight");
-  await expect(point).not.toHaveAttribute("cx", start!);
-  const beforeDrag = await point.getAttribute("cx");
+  await expect(point).not.toHaveAttribute("points", start!);
+  const beforeDrag = await point.getAttribute("points");
   await cube.scrollIntoViewIfNeeded();
   const bounds = (await cube.boundingBox())!;
   const y = Math.min(bounds.y + 120, page.viewportSize()!.height - 100);
@@ -775,23 +970,15 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await page.mouse.down();
   await page.mouse.move(bounds.x + 260, y + 20);
   await page.mouse.up();
-  await expect(point).not.toHaveAttribute("cx", beforeDrag!);
-  const rotated = await point.getAttribute("cx");
+  await expect(point).not.toHaveAttribute("points", beforeDrag!);
+  const rotated = await point.getAttribute("points");
 
   const normal = sidebar.getByRole("combobox", { name: "Slice normal" });
-  const slice = sidebar.getByRole("combobox", { name: "Slice value" });
-  const sliceOnly = sidebar.getByRole("checkbox", {
-    name: "Show selected slice only",
-  });
-  const plane = cube.locator("[data-cube-slice]");
-  const defaultPlane = await plane.getAttribute("points");
   await normal.selectOption({ label: "X · Material" });
   await slice.selectOption({ label: "Steel" });
-  await sliceOnly.check();
-  await expect(plane).not.toHaveAttribute("points", defaultPlane!);
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  expect(await cellIndices()).toEqual([2, 3, 6, 7]);
   await expect(point).toHaveCount(0);
-  await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(1);
+  expect(await cellIndices()).toContain(2);
   await page.getByRole("button", { name: "Diagram", exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "Material", exact: true }),
@@ -800,16 +987,17 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await expect(normal).toHaveValue("0");
   await normal.selectOption({ label: "Y · Load" });
   await slice.selectOption({ label: "Low" });
-  await expect(cube.locator('[data-cube-cell="4"]')).toHaveCount(1);
+  expect(await cellIndices()).toContain(4);
   await expect(cube.locator('[data-cube-cell="2"]')).toHaveCount(0);
   await normal.selectOption({ label: "Z · Failure" });
   await slice.selectOption({ label: "Yes" });
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(4);
+  expect(await cellIndices()).toEqual([1, 3, 5, 7]);
   await threshold.press("End");
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(1);
+  expect(await cellIndices()).toEqual([1]);
   const exportedX = await cube
     .locator('[data-cube-cell="1"]')
-    .getAttribute("cx");
+    .first()
+    .getAttribute("points");
   await page
     .getByRole("button", { name: "Export figure", exact: true })
     .click();
@@ -819,19 +1007,60 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   const svg = await readFile((await (await download).path())!, "utf8");
   expect(svg).toContain("3D joint probability cube");
   expect(svg).toContain("Failure = Yes");
-  expect(svg).toContain(`data-cube-cell="1" cx="${exportedX}"`);
-  expect(svg.match(/data-cube-cell=/g)).toHaveLength(1);
+  expect(svg).toContain(`data-cube-cell="1" points="${exportedX}"`);
+  expect(new Set(svg.match(/data-cube-cell="\d+"/g))).toEqual(
+    new Set(['data-cube-cell="1"']),
+  );
   expect(svg).toContain("18.750%");
+  const preview = figure.getByRole("img", {
+    name: "Preview of the exported query figure",
+  });
+  const markup = async () =>
+    decodeURIComponent((await preview.getAttribute("src"))!.split(",")[1]);
+  await figure.getByRole("checkbox", { name: "Auto height" }).uncheck();
+  await figure.getByRole("spinbutton", { name: "Width (mm)" }).fill("120");
+  await figure.getByRole("spinbutton", { name: "Height (mm)" }).fill("90");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar decimal places" })
+    .fill("1");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar thickness" })
+    .fill("21");
+  await figure.getByRole("slider", { name: "Colorbar length" }).press("Home");
+  await figure
+    .getByRole("slider", { name: "Colorbar title size" })
+    .press("End");
+  await figure
+    .getByRole("slider", { name: "Colorbar tick text size" })
+    .press("Home");
+  await figure
+    .getByRole("slider", { name: "Slice label text size" })
+    .press("End");
+  const adjusted = await markup();
+  expect(adjusted).toContain('width="120mm" height="90.0000mm"');
+  expect(adjusted).toMatch(/data-colorbar=""[^>]*height="21"/);
+  expect(adjusted).toMatch(
+    /data-colorbar-tick="" font-size="7.8"[^>]*><tspan[^>]*>18.8%/,
+  );
+  expect(adjusted).toContain('data-colorbar-title="" font-size="23.4"');
+  expect(adjusted).toContain('data-slice-label="" font-size="23.4"');
+  await figure.getByRole("checkbox", { name: "Show colorbar" }).uncheck();
+  await figure.getByRole("checkbox", { name: "Show slice labels" }).uncheck();
+  await figure
+    .getByRole("combobox", { name: "Caption", exact: true })
+    .selectOption("none");
+  expect(await markup()).not.toMatch(
+    /data-colorbar=|data-slice-label=|data-figure-caption=/,
+  );
   await figure
     .getByRole("combobox", { name: "Figure format" })
     .selectOption("png");
   const pngDownload = page.waitForEvent("download");
   await figure.getByRole("button", { name: "Download PNG" }).click();
-  expect(
-    (await readFile((await (await pngDownload).path())!))
-      .subarray(1, 4)
-      .toString(),
-  ).toBe("PNG");
+  const png = await readFile((await (await pngDownload).path())!);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect(png.readUInt32BE(16)).toBe(1417);
+  expect(png.readUInt32BE(20)).toBe(1063);
   await figure.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Diagram", exact: true }).click();
   await expect(
@@ -839,12 +1068,12 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   ).toHaveValue("1");
   await expect(page.locator(".joint-heatmap [data-cell]")).toHaveCount(4);
   await page.getByRole("button", { name: "3D view" }).click();
-  await page
-    .getByRole("checkbox", { name: "Show selected slice only" })
-    .uncheck();
-  await expect(cube.locator("[data-cube-cell]")).toHaveCount(2);
+  await display.selectOption("solid");
+  expect(await cellIndices()).toHaveLength(2);
   await threshold.press("Home");
-  await expect(point).toHaveAttribute("cx", rotated!);
+  await display.selectOption("slice");
+  await slice.selectOption({ label: "No" });
+  await expect(point).toHaveAttribute("points", rotated!);
 });
 
 test("shows and exports 1D and 2D marginals under the original query evidence", async ({
