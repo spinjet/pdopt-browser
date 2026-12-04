@@ -26,6 +26,7 @@ test("both cutaway directions keep the correct layers on asymmetric axes", () =>
     cutSide: "high",
     rotation: defaultCubeRotation,
     zoom: 1,
+    transparency: 0,
   };
   for (const normal of [0, 1, 2] as CubeNormal[]) {
     const index = cubeAxisOrder[normal];

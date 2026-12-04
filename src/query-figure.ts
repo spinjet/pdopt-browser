@@ -268,12 +268,74 @@ function finishFigure(
   };
 }
 
+function layoutCubeAxes(
+  data: CubeFigure,
+  scene: ReturnType<typeof cubeScene>,
+  fontSize: number,
+) {
+  const { origin } = scene;
+  const spacing = Math.ceil(fontSize * 1.25);
+  const measure = (text: string) => [...text].length * fontSize * 0.82;
+  const boxes: { left: number; top: number; right: number; bottom: number }[] =
+    [];
+  const axes = scene.axisEnds.map((point, index) => {
+    const dx = point.x - origin.x;
+    const dy = point.y - origin.y;
+    const length = Math.hypot(dx, dy);
+    let extension = 1.36;
+    if (length >= 1) {
+      // A foreshortened axis can end inside the cube's silhouette. Extend
+      // its projected ray past the last cube edge it crosses.
+      for (const [a, b] of scene.edges) {
+        const ex = b.x - a.x;
+        const ey = b.y - a.y;
+        const determinant = dx * ey - dy * ex;
+        if (Math.abs(determinant) < 1e-6) continue;
+        const ax = a.x - origin.x;
+        const ay = a.y - origin.y;
+        const onEdge = (ax * dy - ay * dx) / determinant;
+        if (onEdge >= -1e-6 && onEdge <= 1 + 1e-6) {
+          const alongAxis = (ax * ey - ay * ex) / determinant;
+          extension = Math.max(extension, alongAxis + 22 / length);
+        }
+      }
+    }
+    const end = { x: origin.x + dx * extension, y: origin.y + dy * extension };
+    const name = data.axes[index].label;
+    const lines = wrapLabel(name, 145, measure);
+    if (lines.length > 3)
+      lines.splice(2, lines.length - 2, lines[2].slice(0, -1) + "…");
+    const width = Math.max(...lines.map(measure));
+    const height = lines.length * spacing;
+    const left = dx >= 0 ? end.x + 7 : end.x - 7 - width;
+    const preferred = end.y - height / 2;
+    const candidates = [
+      preferred,
+      ...boxes.flatMap((box) => [box.top - height - 3, box.bottom + 3]),
+    ].sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+    const top =
+      candidates.find((y) =>
+        boxes.every(
+          (box) =>
+            left + width < box.left ||
+            left > box.right ||
+            y + height <= box.top ||
+            y >= box.bottom,
+        ),
+      ) ?? preferred;
+    boxes.push({ left, top, right: left + width, bottom: top + height });
+    return { end, name, lines, x: left, y: top + fontSize, spacing };
+  });
+  return { origin, axes, boxes };
+}
+
 export function renderCubePlot(
   data: CubeFigure,
   palette: FigurePalette,
   digits?: number,
   withTitles = false,
-  axisFontSize?: number,
+  axisFontSize = 13,
+  compact = false,
 ) {
   const scene = cubeScene(data);
   const elements: string[] = [];
@@ -285,23 +347,26 @@ export function renderCubePlot(
     `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" ${style}/>`;
   for (const [a, b] of scene.edges)
     elements.push(line(a, b, 'stroke="#94a9b7" stroke-width="1.25"'));
-  for (const [i, end] of scene.axisEnds.entries()) {
+  const overlay = layoutCubeAxes(data, scene, axisFontSize);
+  elements.push('<g data-cube-axes="" pointer-events="none">');
+  for (const { end } of overlay.axes)
     elements.push(
       line(
-        scene.origin,
+        overlay.origin,
         end,
-        `stroke="${cubeAxisColours[i]}" stroke-width="2.5"`,
+        'stroke="#fff" stroke-width="6" stroke-linecap="round"',
       ),
     );
+  for (const [i, { end }] of overlay.axes.entries())
     elements.push(
-      svgLabel(
-        [cubeAxisNames[i]],
-        end.x + 5,
-        end.y - 5,
-        `fill="${cubeAxisColours[i]}" font-weight="bold"${axisFontSize ? ` font-size="${axisFontSize}"` : ""}`,
+      line(
+        overlay.origin,
+        end,
+        `data-cube-axis="${i}" stroke="${cubeAxisColours[i]}" stroke-width="3.5" stroke-linecap="round"`,
       ),
     );
-  }
+  elements.push("</g>");
+  const opacity = (1 - data.transparency).toFixed(2);
   const stops = figurePalettes[palette].map(rgbFromHex);
   for (const face of scene.faces) {
     const title = withTitles
@@ -314,10 +379,47 @@ export function renderCubePlot(
       .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
       .join(" ");
     elements.push(
-      `<polygon data-cube-cell="${face.index}" points="${polygon}" fill="rgb(${rgb.join(",")})" stroke="#526b79" stroke-width="0.8">${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(face.probability, digits)}</title>` : ""}</polygon>`,
+      `<polygon data-cube-cell="${face.index}" points="${polygon}" fill="rgb(${rgb.join(",")})" stroke="#526b79" stroke-width="0.8" opacity="${opacity}"${data.transparency === 1 ? ' pointer-events="none"' : ""}>${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(face.probability, digits)}</title>` : ""}</polygon>`,
     );
   }
-  return elements.join("");
+  elements.push('<g data-cube-axis-labels="" pointer-events="none">');
+  for (const [i, axis] of overlay.axes.entries()) {
+    elements.push(
+      `<g><title>${escapeXml(axis.name)}</title>${svgLabel(
+        axis.lines,
+        axis.x,
+        axis.y,
+        `data-cube-axis-label="${i}" fill="${cubeAxisColours[i]}" font-size="${axisFontSize}" font-weight="bold" stroke="white" stroke-width="3" stroke-linejoin="round" paint-order="stroke"`,
+        axis.spacing,
+      )}</g>`,
+    );
+  }
+  elements.push("</g>");
+  const corners = [
+    ...(compact
+      ? scene.edges.flat()
+      : [
+          { x: 4, y: 4 },
+          { x: cubePlotSize - 4, y: cubePlotSize - 4 },
+        ]),
+    overlay.origin,
+    ...overlay.axes.map(({ end }) => end),
+    ...overlay.boxes.flatMap((box) => [
+      { x: box.left, y: box.top },
+      { x: box.right, y: box.bottom },
+    ]),
+  ];
+  const left = Math.floor(Math.min(...corners.map(({ x }) => x))) - 4;
+  const top = Math.floor(Math.min(...corners.map(({ y }) => y))) - 4;
+  const width = Math.ceil(Math.max(...corners.map(({ x }) => x))) + 4 - left;
+  const height = Math.ceil(Math.max(...corners.map(({ y }) => y))) + 4 - top;
+  return {
+    markup: elements.join(""),
+    viewBox: [left, top, width, height].join(" "),
+    width,
+    height,
+    hasCells: scene.faces.length > 0,
+  };
 }
 
 function renderCubeFigure(
@@ -341,39 +443,15 @@ function renderCubeFigure(
     label,
     caption,
   } = figureTypography(options);
-  let left = 0,
-    top = 0,
-    right = cubePlotSize,
-    bottom = cubePlotSize;
-  if (options.compact) {
-    const scene = cubeScene(data);
-    const corners = scene.edges.flat();
-    left = Math.max(0, Math.floor(Math.min(...corners.map(({ x }) => x))) - 2);
-    right = Math.min(
-      cubePlotSize,
-      Math.ceil(
-        Math.max(
-          ...corners.map(({ x }) => x),
-          ...scene.axisEnds.map(({ x }) => x + axes.size + 8),
-        ),
-      ) + 2,
-    );
-    top = Math.max(
-      0,
-      Math.floor(
-        Math.min(
-          ...corners.map(({ y }) => y),
-          ...scene.axisEnds.map(({ y }) => y - axes.size - 6),
-        ),
-      ) - 2,
-    );
-    bottom = Math.min(
-      cubePlotSize,
-      Math.ceil(Math.max(...corners.map(({ y }) => y))) + 2,
-    );
-  }
-  const plotWidth = right - left;
-  const plotHeight = bottom - top;
+  const plot = renderCubePlot(
+    data,
+    options.palette,
+    options.digits,
+    true,
+    axes.size,
+    options.compact,
+  );
+  const { width: plotWidth, height: plotHeight } = plot;
   const sideWidth = Math.max(
     options.compact ? 155 : 220,
     fontSize * 10,
@@ -415,7 +493,7 @@ function renderCubeFigure(
   }
   const plotTop = y;
   elements.push(
-    `<svg x="${padding}" y="${plotTop}" width="${plotWidth}" height="${plotHeight}" viewBox="${left} ${top} ${plotWidth} ${plotHeight}" overflow="hidden">${renderCubePlot(data, options.palette, options.digits, true, axes.size)}</svg>`,
+    `<svg x="${padding}" y="${plotTop}" width="${plotWidth}" height="${plotHeight}" viewBox="${plot.viewBox}" overflow="hidden">${plot.markup}</svg>`,
   );
   const normal = data.axes[data.normal];
   if (options.showSlices !== false && data.mode !== "solid") {

@@ -30,6 +30,7 @@ export interface CubeFigure {
   cutSide: "low" | "high";
   rotation: CubeRotation;
   zoom: number;
+  transparency: number;
 }
 
 type Point3 = [number, number, number];
@@ -107,6 +108,7 @@ export function cubeScene(data: CubeFigure) {
       const side = forward[axis] > 0 ? 1 : -1;
       const neighbor = states[axis] + side;
       if (
+        data.transparency === 0 &&
         neighbor >= 0 &&
         neighbor < counts[axis] &&
         visible[index + side * strides[axis]]

@@ -904,6 +904,20 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await slice.selectOption({ label: "No" });
   const point = cube.locator('[data-cube-cell="0"]').first();
   const sidebar = page.getByRole("complementary", { name: "3D view controls" });
+  const opacity = sidebar.getByRole("slider", { name: "Cube transparency" });
+  await expect(opacity).toHaveValue("0");
+  await expect(cube.locator("[data-cube-axis-label]")).toHaveText([
+    "Material",
+    "Load",
+    "Failure",
+  ]);
+  await display.selectOption("solid");
+  await opacity.press("PageUp");
+  await expect(opacity).toHaveValue("10");
+  expect(await cellIndices()).toHaveLength(8);
+  await expect(point).toHaveAttribute("opacity", "0.90");
+  await opacity.press("Home");
+  await display.selectOption("slice");
   await expect(
     page.getByRole("combobox", { name: "Rows", exact: true }),
   ).toHaveCount(0);
@@ -994,6 +1008,38 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   expect(await cellIndices()).toEqual([1, 3, 5, 7]);
   await threshold.press("End");
   expect(await cellIndices()).toEqual([1]);
+  await opacity.press("End");
+  await expect(cube.locator("[data-cube-axis]")).toHaveCount(3);
+  await expect(cube.locator("[data-cube-cell]").first()).toHaveAttribute(
+    "opacity",
+    "0.00",
+  );
+  await opacity.press("PageDown");
+  const axes = cube.locator("[data-cube-axes]");
+  await expect(axes).toHaveAttribute("pointer-events", "none");
+  const geometry = await axes.evaluate((group) => {
+    const distance = (line: Element) =>
+      Math.hypot(
+        Number(line.getAttribute("x2")) - Number(line.getAttribute("x1")),
+        Number(line.getAttribute("y2")) - Number(line.getAttribute("y1")),
+      );
+    const edges = Array.from(group.parentElement!.children)
+      .slice(0, 3)
+      .reverse();
+    return {
+      beforeFaces: group.nextElementSibling?.hasAttribute("data-cube-cell"),
+      extended: Array.from(
+        group.querySelectorAll("[data-cube-axis]"),
+        (line, index) => distance(line) > distance(edges[index]),
+      ),
+    };
+  });
+  expect(geometry).toEqual({ beforeFaces: true, extended: [true, true, true] });
+  await expect(cube.locator("[data-cube-axis-label]")).toHaveText([
+    "Material",
+    "Load",
+    "Failure",
+  ]);
   const exportedX = await cube
     .locator('[data-cube-cell="1"]')
     .first()
@@ -1006,6 +1052,8 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   await figure.getByRole("button", { name: "Download SVG" }).click();
   const svg = await readFile((await (await download).path())!, "utf8");
   expect(svg).toContain("3D joint probability cube");
+  expect(svg).toMatch(/data-cube-cell="1"[^>]*opacity="0.10"/);
+  expect(svg.match(/data-cube-axis="/g)).toHaveLength(3);
   expect(svg).toContain("Failure = Yes");
   expect(svg).toContain(`data-cube-cell="1" points="${exportedX}"`);
   expect(new Set(svg.match(/data-cube-cell="\d+"/g))).toEqual(
@@ -1068,6 +1116,7 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
   ).toHaveValue("1");
   await expect(page.locator(".joint-heatmap [data-cell]")).toHaveCount(4);
   await page.getByRole("button", { name: "3D view" }).click();
+  await opacity.press("Home");
   await display.selectOption("solid");
   expect(await cellIndices()).toHaveLength(2);
   await threshold.press("Home");
