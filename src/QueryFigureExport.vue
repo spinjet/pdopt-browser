@@ -21,6 +21,9 @@ const open = ref(false);
 const format = ref<"svg" | "png">("svg");
 const widthMm = ref(180);
 const dpi = ref(300);
+const compact = ref(false);
+const axisScale = ref(100);
+const captionScale = ref(100);
 const captionMode = ref<"query" | "custom" | "none">("query");
 const customCaption = ref("");
 const palette = ref<FigurePalette>("teal");
@@ -65,6 +68,9 @@ const figure = computed(() =>
             : props.heatmapPalette,
         digits: props.digits,
         hiddenSlices: hiddenSlices.value,
+        compact: compact.value,
+        axisScale: axisScale.value / 100,
+        captionScale: captionScale.value / 100,
       })
     : undefined,
 );
@@ -200,6 +206,33 @@ async function save() {
           >
             Download {{ format.toUpperCase() }}
           </button>
+        </div>
+        <div class="figure-export-controls figure-typography">
+          <label class="check"
+            ><input v-model="compact" type="checkbox" /> Compact layout</label
+          >
+          <label class="field"
+            >Axes and labels ({{ axisScale }}%)
+            <input
+              v-model.number="axisScale"
+              aria-label="Axes and labels text size"
+              type="range"
+              min="60"
+              max="180"
+              step="5"
+            />
+          </label>
+          <label v-if="captionMode !== 'none'" class="field"
+            >Caption text ({{ captionScale }}%)
+            <input
+              v-model.number="captionScale"
+              aria-label="Caption text size"
+              type="range"
+              min="60"
+              max="180"
+              step="5"
+            />
+          </label>
         </div>
         <label v-if="captionMode === 'custom'" class="field figure-caption">
           Custom caption

@@ -32,7 +32,7 @@ const connections = [
   {
     label: "Incoming arrowhead spacing",
     key: "headSpacing",
-    min: 3,
+    min: 0,
     max: 30,
     step: 1,
     initial: 14,
@@ -40,7 +40,7 @@ const connections = [
   {
     label: "Outgoing tail spacing",
     key: "tailSpacing",
-    min: 3,
+    min: 0,
     max: 30,
     step: 1,
     initial: 14,
@@ -149,196 +149,203 @@ function close() {
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <div class="figure-export-content graph-export-content">
-        <div class="figure-export-controls graph-export-options">
-          <label class="field"
-            >Image format
-            <select v-model="format" :disabled="saving">
-              <option value="svg">SVG (vector)</option>
-              <option value="png">PNG</option>
-            </select>
-          </label>
-          <details open>
-            <summary>Layout</summary>
+        <div class="graph-export-options">
+          <div class="graph-settings">
             <label class="field"
-              >Layout direction
-              <select
-                v-model="direction"
-                :disabled="rendering || saving"
-                @change="render"
-              >
-                <option value="auto">Auto (connection sides)</option>
-                <option value="TB">Top to bottom</option>
-                <option value="BT">Bottom to top</option>
-                <option value="LR">Left to right</option>
-                <option value="RL">Right to left</option>
+              >Image format
+              <select v-model="format" :disabled="saving">
+                <option value="svg">SVG (vector)</option>
+                <option value="png">PNG</option>
               </select>
             </label>
-            <label class="field">
-              Within-layer spacing
-              <input
-                type="range"
-                aria-label="Within-layer spacing"
-                :min="graphSpacing.sameRank.min"
-                :max="graphSpacing.sameRank.max"
-                step="0.01"
-                v-model.number="appearance.sameRank"
-                :disabled="rendering || saving"
-                @change="render"
-              />
-            </label>
-            <label class="field">
-              Between-layer spacing
-              <input
-                type="range"
-                aria-label="Between-layer spacing"
-                :min="graphSpacing.betweenRanks.min"
-                :max="graphSpacing.betweenRanks.max"
-                step="0.01"
-                v-model.number="appearance.betweenRanks"
-                :disabled="rendering || saving"
-                @change="render"
-              />
-            </label>
-            <label v-if="!probabilities" class="check">
-              <input
-                type="checkbox"
-                v-model="appearance.showNodeDetails"
-                :disabled="rendering || saving"
-                @change="render"
-              />
-              Show node details
-            </label>
-          </details>
-          <details open>
-            <summary>Connections</summary>
-            <label class="field"
-              >Edge routing
-              <select
-                :value="appearance.routing ?? 'curved'"
-                :disabled="busy"
-                @change="
-                  appearance.routing = ($event.target as HTMLSelectElement)
-                    .value as 'curved' | 'straight';
-                  render();
-                "
-              >
-                <option value="curved">Curved</option>
-                <option value="straight">Prefer straight</option>
-              </select>
-            </label>
-            <label
-              v-for="control in connections"
-              :key="control.key"
-              class="field"
-            >
-              {{ control.label }}
-              <input
-                type="range"
-                :aria-label="control.label"
-                :min="control.min"
-                :max="control.max"
-                :step="control.step"
-                :value="appearance[control.key] ?? control.initial"
-                :disabled="busy"
-                @change="
-                  appearance[control.key] = (
-                    $event.target as HTMLInputElement
-                  ).valueAsNumber;
-                  render();
-                "
-              />
-            </label>
-          </details>
-          <details open>
-            <summary>Node contents</summary>
-            <template v-if="probabilities">
+            <details open>
+              <summary>Layout</summary>
               <label class="field"
-                >Show state probabilities
+                >Layout direction
                 <select
-                  v-model="detailPreset"
-                  :disabled="busy"
+                  v-model="direction"
+                  :disabled="rendering || saving"
                   @change="render"
                 >
-                  <option value="none">Names only</option>
-                  <option value="targets">Query targets</option>
-                  <option value="evidence">Targets and evidence</option>
-                  <option value="all">All variables</option>
-                  <option value="custom">Custom selection</option>
+                  <option value="auto">Auto (connection sides)</option>
+                  <option value="TB">Top to bottom</option>
+                  <option value="BT">Bottom to top</option>
+                  <option value="LR">Left to right</option>
+                  <option value="RL">Right to left</option>
                 </select>
               </label>
-              <div v-if="detailPreset === 'custom'" class="graph-variable-list">
-                <label
-                  v-for="variable in st.project.variables"
-                  :key="variable.id"
-                  class="check"
-                >
-                  <input
-                    v-model="customIds"
-                    type="checkbox"
-                    :value="variable.id"
-                    :disabled="busy"
-                    @change="render"
-                  />{{ variable.label }}
-                </label>
-              </div>
-              <label class="field"
-                >Probability display
-                <select
-                  v-model="probabilityBars"
-                  :disabled="busy || detailPreset === 'none'"
-                  @change="render"
-                >
-                  <option :value="true">Bars with percentages</option>
-                  <option :value="false">Percentages</option>
-                </select>
-              </label>
-              <label class="check"
-                ><input
-                  v-model="showEvidence"
-                  type="checkbox"
-                  :disabled="busy"
+              <label class="field">
+                Within-layer spacing
+                <input
+                  type="range"
+                  aria-label="Within-layer spacing"
+                  :min="graphSpacing.sameRank.min"
+                  :max="graphSpacing.sameRank.max"
+                  step="0.01"
+                  v-model.number="appearance.sameRank"
+                  :disabled="rendering || saving"
                   @change="render"
                 />
-                Show evidence conditions</label
+              </label>
+              <label class="field">
+                Between-layer spacing
+                <input
+                  type="range"
+                  aria-label="Between-layer spacing"
+                  :min="graphSpacing.betweenRanks.min"
+                  :max="graphSpacing.betweenRanks.max"
+                  step="0.01"
+                  v-model.number="appearance.betweenRanks"
+                  :disabled="rendering || saving"
+                  @change="render"
+                />
+              </label>
+              <label v-if="!probabilities" class="check">
+                <input
+                  type="checkbox"
+                  v-model="appearance.showNodeDetails"
+                  :disabled="rendering || saving"
+                  @change="render"
+                />
+                Show node details
+              </label>
+            </details>
+            <details open>
+              <summary>Connections</summary>
+              <label class="field"
+                >Edge routing
+                <select
+                  :value="appearance.routing ?? 'curved'"
+                  :disabled="busy"
+                  @change="
+                    appearance.routing = ($event.target as HTMLSelectElement)
+                      .value as 'curved' | 'straight';
+                    render();
+                  "
+                >
+                  <option value="curved">Curved</option>
+                  <option value="straight">Prefer straight</option>
+                </select>
+              </label>
+              <label
+                v-for="control in connections"
+                :key="control.key"
+                class="field"
               >
-            </template>
-            <label class="check">
-              <input
-                type="checkbox"
-                v-model="appearance.noNodeColours"
-                :disabled="rendering || saving"
-                @change="render"
-              />
-              No node colours
-            </label>
-            <label class="field graph-colour">
-              Evidence nodes
-              <input
-                type="color"
-                v-model="colors.evidence"
-                :disabled="rendering || saving || appearance.noNodeColours"
-                @change="render"
-              />
-            </label>
-            <label class="field graph-colour">
-              Query target nodes
-              <input
-                type="color"
-                v-model="colors.target"
-                :disabled="rendering || saving || appearance.noNodeColours"
-                @change="render"
-              />
-            </label>
-          </details>
-          <button class="primary" :disabled="!svg || saving" @click="save">
-            Download network image
-          </button>
-          <button v-if="rendering" @click="st.cancel()">
-            Cancel computation
-          </button>
-          <button v-else-if="!svg && error" @click="render">
-            Retry preview
-          </button>
+                {{ control.label }}
+                <input
+                  type="range"
+                  :aria-label="control.label"
+                  :min="control.min"
+                  :max="control.max"
+                  :step="control.step"
+                  :value="appearance[control.key] ?? control.initial"
+                  :disabled="busy"
+                  @change="
+                    appearance[control.key] = (
+                      $event.target as HTMLInputElement
+                    ).valueAsNumber;
+                    render();
+                  "
+                />
+              </label>
+            </details>
+            <details open>
+              <summary>Node contents</summary>
+              <template v-if="probabilities">
+                <label class="field"
+                  >Show state probabilities
+                  <select
+                    v-model="detailPreset"
+                    :disabled="busy"
+                    @change="render"
+                  >
+                    <option value="none">Names only</option>
+                    <option value="targets">Query targets</option>
+                    <option value="evidence">Targets and evidence</option>
+                    <option value="all">All variables</option>
+                    <option value="custom">Custom selection</option>
+                  </select>
+                </label>
+                <div
+                  v-if="detailPreset === 'custom'"
+                  class="graph-variable-list"
+                >
+                  <label
+                    v-for="variable in st.project.variables"
+                    :key="variable.id"
+                    class="check"
+                  >
+                    <input
+                      v-model="customIds"
+                      type="checkbox"
+                      :value="variable.id"
+                      :disabled="busy"
+                      @change="render"
+                    />{{ variable.label }}
+                  </label>
+                </div>
+                <label class="field"
+                  >Probability display
+                  <select
+                    v-model="probabilityBars"
+                    :disabled="busy || detailPreset === 'none'"
+                    @change="render"
+                  >
+                    <option :value="true">Bars with percentages</option>
+                    <option :value="false">Percentages</option>
+                  </select>
+                </label>
+                <label class="check"
+                  ><input
+                    v-model="showEvidence"
+                    type="checkbox"
+                    :disabled="busy"
+                    @change="render"
+                  />
+                  Show evidence conditions</label
+                >
+              </template>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  v-model="appearance.noNodeColours"
+                  :disabled="rendering || saving"
+                  @change="render"
+                />
+                No node colours
+              </label>
+              <label class="field graph-colour">
+                Evidence nodes
+                <input
+                  type="color"
+                  v-model="colors.evidence"
+                  :disabled="rendering || saving || appearance.noNodeColours"
+                  @change="render"
+                />
+              </label>
+              <label class="field graph-colour">
+                Query target nodes
+                <input
+                  type="color"
+                  v-model="colors.target"
+                  :disabled="rendering || saving || appearance.noNodeColours"
+                  @change="render"
+                />
+              </label>
+            </details>
+          </div>
+          <div class="graph-export-actions">
+            <button class="primary" :disabled="!svg || saving" @click="save">
+              Download network image
+            </button>
+            <button v-if="rendering" @click="st.cancel()">
+              Cancel computation
+            </button>
+            <button v-else-if="!svg && error" @click="render">
+              Retry preview
+            </button>
+          </div>
         </div>
         <p v-if="rendering" role="status">Rendering network preview…</p>
         <p v-if="error" role="alert">{{ error }}</p>

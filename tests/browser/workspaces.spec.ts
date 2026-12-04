@@ -317,6 +317,120 @@ test("cantilever tutorial demonstrates bending failure and a mass-constrained de
   expect(evidenceLine.text).toContain("{Passes}");
   expect(graph.lines).toHaveLength(2);
   expect(networkSvg).toContain('fill="#426b81"');
+  const downloadGraph = async () => {
+    const pending = page.waitForEvent("download");
+    await networkExport
+      .getByRole("button", { name: "Download network image" })
+      .click();
+    return await readFile((await (await pending).path())!, "utf8");
+  };
+  const gap = await networkExport.evaluate((dialog) => {
+    const options = dialog
+      .querySelector(".graph-export-options")!
+      .getBoundingClientRect();
+    const preview = dialog
+      .querySelector(".network-image-preview")!
+      .getBoundingClientRect();
+    return preview.left - options.right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(12);
+
+  const tailSpacing = networkExport.getByRole("slider", {
+    name: "Outgoing tail spacing",
+  });
+  await tailSpacing.press("Home");
+  await expect(tailSpacing).toBeEnabled();
+  await tailSpacing.press("ArrowRight");
+  await expect(tailSpacing).toHaveValue("1");
+  const headSpacing = networkExport.getByRole("slider", {
+    name: "Incoming arrowhead spacing",
+  });
+  await expect(headSpacing).toBeEnabled();
+  await headSpacing.press("Home");
+  await expect(headSpacing).toHaveValue("0");
+  const tight = await downloadGraph();
+  const spread = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const material = Array.from(doc.querySelectorAll("g.node")).find(
+      (node) => node.querySelector("text")?.textContent === "Material",
+    );
+    const title = material?.querySelector("title")?.textContent;
+    const starts = Array.from(doc.querySelectorAll("g.edge"))
+      .filter((edge) =>
+        edge.querySelector("title")?.textContent?.startsWith(title + ":"),
+      )
+      .map((edge) =>
+        Number(
+          edge
+            .querySelector("path")
+            ?.getAttribute("d")
+            ?.match(/^M(-?[\d.]+),/)?.[1],
+        ),
+      );
+    const failure = Array.from(doc.querySelectorAll("g.node")).find(
+      (node) => node.querySelector("text")?.textContent === "Failure",
+    );
+    const failureId = failure?.querySelector("title")?.textContent;
+    const tips = Array.from(doc.querySelectorAll("g.edge"))
+      .filter(
+        (edge) =>
+          edge
+            .querySelector("title")
+            ?.textContent?.split("->")[1]
+            .split(":")[0] === failureId,
+      )
+      .map(
+        (edge) =>
+          edge.querySelector("polygon")?.getAttribute("points")?.split(" ")[1],
+      );
+    return {
+      tail: Math.max(...starts) - Math.min(...starts),
+      head: Math.hypot(
+        ...(tips[0] ?? "")
+          .split(",")
+          .map((value, i) => Number(value) - Number(tips[1]?.split(",")[i])),
+      ),
+      incoming: tips.length,
+    };
+  }, tight);
+  expect(spread.tail).toBeGreaterThan(0);
+  expect(spread.tail).toBeLessThanOrEqual(3);
+  expect(spread.incoming).toBe(2);
+  expect(spread.head).toBeLessThan(0.5);
+
+  await networkExport
+    .getByRole("combobox", { name: "Edge routing" })
+    .selectOption("straight");
+  const hybrid = await downloadGraph();
+  const paths = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const names = Object.fromEntries(
+      Array.from(doc.querySelectorAll("g.node")).map((node) => [
+        node.querySelector("title")?.textContent,
+        node.querySelector("text")?.textContent,
+      ]),
+    );
+    return Array.from(doc.querySelectorAll("g.edge")).map((edge) => {
+      const [source, target] = edge
+        .querySelector("title")!
+        .textContent!.split("->")
+        .map((port) => port.split(":")[0]);
+      return {
+        source: names[source],
+        target: names[target],
+        d: edge.querySelector("path")?.getAttribute("d"),
+      };
+    });
+  }, hybrid);
+  expect(paths.some(({ d }) => /^M[-\d.,]+L[-\d.,]+$/.test(d ?? ""))).toBe(
+    true,
+  );
+  expect(
+    paths.find(
+      ({ source, target }) => source === "Material" && target === "Failure",
+    )?.d,
+  ).toContain("C");
+  expect(paths).toHaveLength(12);
   await networkExport
     .getByRole("button", { name: "Close", exact: true })
     .click();
@@ -520,6 +634,30 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
     ascendingX: true,
     ascendingY: true,
   });
+  const preview = figure.getByRole("img", {
+    name: "Preview of the exported query figure",
+  });
+  async function previewSvg() {
+    return decodeURIComponent(
+      (await preview.getAttribute("src"))!.split(",")[1],
+    );
+  }
+  await figure.getByRole("checkbox", { name: "Compact layout" }).check();
+  const compact = await previewSvg();
+  const viewBox = (source: string) =>
+    source
+      .match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)!
+      .slice(1)
+      .map(Number);
+  expect(viewBox(compact)[0]).toBeLessThan(viewBox(svg)[0]);
+  expect(viewBox(compact)[1]).toBeLessThan(viewBox(svg)[1]);
+  await figure
+    .getByRole("slider", { name: "Axes and labels text size" })
+    .press("End");
+  await figure.getByRole("slider", { name: "Caption text size" }).press("Home");
+  const typography = await previewSvg();
+  expect(typography).toContain('font-size="23.4"');
+  expect(typography).toContain('data-figure-caption="" font-size="7.8"');
   await figure.getByRole("button", { name: "Close", exact: true }).click();
   await page.setViewportSize({ width: 320, height: 844 });
   const narrowBounds = (await firstCell.boundingBox())!;
