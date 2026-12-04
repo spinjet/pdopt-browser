@@ -1015,14 +1015,27 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
     "0.00",
   );
   await opacity.press("PageDown");
-  const opaqueScale = cube.locator("[data-cube-axes]");
-  await expect(opaqueScale).toHaveAttribute("pointer-events", "none");
-  expect(
-    await opaqueScale.evaluate((group) =>
-      group.previousElementSibling?.hasAttribute("data-cube-cell"),
-    ),
-  ).toBe(true);
-  await expect(opaqueScale.locator("[data-cube-axis-label]")).toHaveText([
+  const axes = cube.locator("[data-cube-axes]");
+  await expect(axes).toHaveAttribute("pointer-events", "none");
+  const geometry = await axes.evaluate((group) => {
+    const distance = (line: Element) =>
+      Math.hypot(
+        Number(line.getAttribute("x2")) - Number(line.getAttribute("x1")),
+        Number(line.getAttribute("y2")) - Number(line.getAttribute("y1")),
+      );
+    const edges = Array.from(group.parentElement!.children)
+      .slice(0, 3)
+      .reverse();
+    return {
+      beforeFaces: group.nextElementSibling?.hasAttribute("data-cube-cell"),
+      extended: Array.from(
+        group.querySelectorAll("[data-cube-axis]"),
+        (line, index) => distance(line) > distance(edges[index]),
+      ),
+    };
+  });
+  expect(geometry).toEqual({ beforeFaces: true, extended: [true, true, true] });
+  await expect(cube.locator("[data-cube-axis-label]")).toHaveText([
     "Material",
     "Load",
     "Failure",
