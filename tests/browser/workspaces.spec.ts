@@ -783,6 +783,7 @@ test("groups exploration views and remembers the selected view", async ({
     "Data",
     "Probabilistic Exploration",
     "Sampling",
+    "Visual Analytics",
     "Optimisation Study",
   ]);
   await expect(views).toBeHidden();
