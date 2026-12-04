@@ -2428,9 +2428,6 @@ footer {
   flex-wrap: wrap;
   padding-top: 8px;
 }
-.figure-typography {
-  margin-top: 12px;
-}
 .graph-export-options details {
   padding: 0.5rem 0;
   border-block-start: 1px solid #ccd6dc;

@@ -178,22 +178,53 @@ interface FigureOptions {
   compact?: boolean;
   axisScale?: number;
   captionScale?: number;
+  heightMm?: number;
+  showSlices?: boolean;
+  showColorbar?: boolean;
+  colorbarDigits?: number;
+  colorbarThickness?: number;
+  colorbarLength?: number;
+  tickScale?: number;
+  sliceScale?: number;
+  colorbarTitleScale?: number;
+  colorbarTickScale?: number;
 }
 
 function figureTypography(options: FigureOptions) {
-  const fontSize = Math.round(1300 * (options.axisScale ?? 1)) / 100;
+  const fontSize = Math.round(1300 * (options.tickScale ?? 1)) / 100;
   const lineHeight = Math.ceil((fontSize * 16) / 13);
   const captionSize = Math.round(1300 * (options.captionScale ?? 1)) / 100;
   const captionHeight = Math.ceil((captionSize * 16) / 13);
   const padding = options.compact ? 6 : 20;
   const gap = options.compact ? 4 : 10;
   const context = document.createElement("canvas").getContext("2d");
-  function measure(text: string, size: number) {
+  function measure(text: string, size: number, bold = false) {
     if (!context) return text.length * size * 0.62;
-    context.font = `${size}px ${font}`;
+    context.font = `${bold ? "bold " : ""}${size}px ${font}`;
     return context.measureText(text).width;
   }
+  function textStyle(scale = 1, kind: string, bold = false) {
+    const size = Math.round(1300 * scale) / 100;
+    const spacing = Math.ceil((size * 16) / 13);
+    return {
+      size,
+      spacing,
+      measure: (text: string) => measure(text, size, bold),
+      label: (lines: string[], x: number, y: number, attributes = "") =>
+        svgLabel(
+          lines,
+          x,
+          y,
+          `data-${kind}="" font-size="${size}" ${bold ? 'font-weight="bold"' : ""} ${attributes}`,
+          spacing,
+        ),
+    };
+  }
   return {
+    axes: textStyle(options.axisScale, "axis-name", true),
+    slices: textStyle(options.sliceScale, "slice-label"),
+    colorbarTitle: textStyle(options.colorbarTitleScale, "colorbar-title"),
+    colorbarTicks: textStyle(options.colorbarTickScale, "colorbar-tick"),
     fontSize,
     lineHeight,
     captionSize,
@@ -215,11 +246,34 @@ function figureTypography(options: FigureOptions) {
   };
 }
 
+function finishFigure(
+  content: string[],
+  width: number,
+  height: number,
+  widthMm: number,
+  options: FigureOptions,
+  title: string,
+  size: number,
+) {
+  const heightMm = options.heightMm ?? (widthMm * height) / width;
+  const mmPerUnit = Math.min(widthMm / width, heightMm / height);
+  const viewWidth = widthMm / mmPerUnit;
+  const viewHeight = heightMm / mmPerUnit;
+  const x = (width - viewWidth) / 2;
+  const y = (height - viewHeight) / 2;
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="${options.heightMm ? x : 0} ${options.heightMm ? y : 0} ${options.heightMm ? viewWidth : width} ${options.heightMm ? viewHeight : height}" role="img" aria-label="${title}"><title>${title}</title><rect x="${x}" y="${y}" width="${viewWidth}" height="${viewHeight}" fill="white"/><g font-family="${font}" font-size="${size}" fill="#182b3b">${content.join("")}</g></svg>`,
+    heightMm,
+    textPoints: (size * mmPerUnit * 72) / 25.4,
+  };
+}
+
 export function renderCubePlot(
   data: CubeFigure,
   palette: FigurePalette,
   digits?: number,
   withTitles = false,
+  axisFontSize?: number,
 ) {
   const scene = cubeScene(data);
   const elements: string[] = [];
@@ -244,7 +298,7 @@ export function renderCubePlot(
         [cubeAxisNames[i]],
         end.x + 5,
         end.y - 5,
-        `fill="${cubeAxisColours[i]}" font-weight="bold"`,
+        `fill="${cubeAxisColours[i]}" font-weight="bold"${axisFontSize ? ` font-size="${axisFontSize}"` : ""}`,
       ),
     );
   }
@@ -272,6 +326,10 @@ function renderCubeFigure(
   options: FigureOptions,
 ) {
   const {
+    axes,
+    slices,
+    colorbarTitle,
+    colorbarTicks,
     fontSize,
     lineHeight,
     padding,
@@ -296,7 +354,7 @@ function renderCubeFigure(
       Math.ceil(
         Math.max(
           ...corners.map(({ x }) => x),
-          ...scene.axisEnds.map(({ x }) => x + fontSize + 8),
+          ...scene.axisEnds.map(({ x }) => x + axes.size + 8),
         ),
       ) + 2,
     );
@@ -305,7 +363,7 @@ function renderCubeFigure(
       Math.floor(
         Math.min(
           ...corners.map(({ y }) => y),
-          ...scene.axisEnds.map(({ y }) => y - fontSize - 6),
+          ...scene.axisEnds.map(({ y }) => y - axes.size - 6),
         ),
       ) - 2,
     );
@@ -316,7 +374,22 @@ function renderCubeFigure(
   }
   const plotWidth = right - left;
   const plotHeight = bottom - top;
-  const sideWidth = Math.max(options.compact ? 155 : 220, fontSize * 10);
+  const sideWidth = Math.max(
+    options.compact ? 155 : 220,
+    fontSize * 10,
+    options.showColorbar === false
+      ? 0
+      : colorbarTicks.measure(
+          probabilityPercent(0, options.colorbarDigits ?? options.digits),
+        ) +
+          colorbarTicks.measure(
+            probabilityPercent(
+              data.max,
+              options.colorbarDigits ?? options.digits,
+            ),
+          ) +
+          gap,
+  );
   const x = padding + plotWidth + (options.compact ? 10 : 20);
   const width = x + sideWidth + padding;
   const elements: string[] = [];
@@ -342,24 +415,30 @@ function renderCubeFigure(
   }
   const plotTop = y;
   elements.push(
-    `<svg x="${padding}" y="${plotTop}" width="${plotWidth}" height="${plotHeight}" viewBox="${left} ${top} ${plotWidth} ${plotHeight}" overflow="hidden">${renderCubePlot(data, options.palette, options.digits, true)}</svg>`,
+    `<svg x="${padding}" y="${plotTop}" width="${plotWidth}" height="${plotHeight}" viewBox="${left} ${top} ${plotWidth} ${plotHeight}" overflow="hidden">${renderCubePlot(data, options.palette, options.digits, true, axes.size)}</svg>`,
   );
   const normal = data.axes[data.normal];
-  heading(
-    data.mode === "solid"
-      ? "Solid cube"
-      : `${data.mode === "slice" ? "Selected slice" : `Cutaway from ${data.cutSide}`} · ${normal.label} = ${normal.states[data.sliceIndex]}`,
-    x,
-    sideWidth,
-    'font-weight="bold"',
-  );
-  for (const [i, axis] of data.axes.entries()) {
-    heading(
-      `${cubeAxisNames[i]} · ${axis.label}`,
-      x,
+  if (options.showSlices !== false && data.mode !== "solid") {
+    const sliceName =
+      data.mode === "slice" ? "Selected slice" : "Cutaway from " + data.cutSide;
+    const lines = wrapLabel(
+      sliceName + " · " + normal.label + " = " + normal.states[data.sliceIndex],
       sideWidth,
-      `fill="${cubeAxisColours[i]}" font-weight="bold"`,
+      slices.measure,
     );
+    elements.push(slices.label(lines, x, y + slices.size));
+    y += lines.length * slices.spacing + gap;
+  }
+  for (const [i, axis] of data.axes.entries()) {
+    const lines = wrapLabel(
+      cubeAxisNames[i] + " · " + axis.label,
+      sideWidth,
+      axes.measure,
+    );
+    elements.push(
+      axes.label(lines, x, y + axes.size, `fill="${cubeAxisColours[i]}"`),
+    );
+    y += lines.length * axes.spacing + gap;
     heading(`${axis.states[0]} → ${axis.states.at(-1)}`, x, sideWidth);
   }
   if (data.minProbability > 0)
@@ -368,35 +447,56 @@ function renderCubeFigure(
       x,
       sideWidth,
     );
-  heading("Joint probability", x, sideWidth);
-  const colours = figurePalettes[options.palette];
-  const percent = (p: number) => probabilityPercent(p, options.digits);
-  const gradient = colours
-    .map(
-      (colour, i) =>
-        `<stop offset="${i / (colours.length - 1)}" stop-color="${colour}"/>`,
-    )
-    .join("");
-  const scaleWidth = sideWidth;
-  elements.push(
-    `<defs><linearGradient id="cube-probability-scale">${gradient}</linearGradient></defs><rect data-colorbar="" x="${x}" y="${y}" width="${scaleWidth}" height="9" fill="${data.max ? "url(#cube-probability-scale)" : colours[0]}"/>`,
+  if (options.showColorbar !== false) {
+    const title = wrapLabel(
+      "Joint probability",
+      sideWidth,
+      colorbarTitle.measure,
+    );
+    elements.push(colorbarTitle.label(title, x, y + colorbarTitle.size));
+    y += title.length * colorbarTitle.spacing + gap;
+    const colours = figurePalettes[options.palette];
+    const percent = (p: number) =>
+      probabilityPercent(p, options.colorbarDigits ?? options.digits);
+    const gradient = colours
+      .map(
+        (colour, i) =>
+          `<stop offset="${i / (colours.length - 1)}" stop-color="${colour}"/>`,
+      )
+      .join("");
+    const tickRoom =
+      colorbarTicks.measure(percent(0)) +
+      colorbarTicks.measure(percent(data.max)) +
+      gap;
+    const scaleWidth = Math.max(
+      tickRoom,
+      sideWidth * (options.colorbarLength ?? 1),
+    );
+    const thickness = options.colorbarThickness ?? 9;
+    elements.push(
+      `<defs><linearGradient id="cube-probability-scale">${gradient}</linearGradient></defs><rect data-colorbar="" x="${x}" y="${y}" width="${scaleWidth}" height="${thickness}" fill="${data.max ? "url(#cube-probability-scale)" : colours[0]}"/>`,
+    );
+    y += thickness + 3 + colorbarTicks.size;
+    elements.push(colorbarTicks.label([percent(0)], x, y));
+    elements.push(
+      colorbarTicks.label(
+        [percent(data.max)],
+        x + scaleWidth,
+        y,
+        'text-anchor="end"',
+      ),
+    );
+    y += Math.ceil(colorbarTicks.size / 3);
+  }
+  return finishFigure(
+    elements,
+    width,
+    Math.max(plotTop + plotHeight, y) + padding,
+    widthMm,
+    options,
+    "3D joint probability cube",
+    fontSize,
   );
-  elements.push(label([percent(0)], x, y + 12 + fontSize));
-  elements.push(
-    label(
-      [percent(data.max)],
-      x + scaleWidth,
-      y + 12 + fontSize,
-      'text-anchor="end"',
-    ),
-  );
-  const height = Math.max(plotTop + plotHeight, y + 12 + lineHeight) + padding;
-  const heightMm = (widthMm * height) / width;
-  return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img" aria-label="3D joint probability cube"><title>3D joint probability cube</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${elements.join("")}</g></svg>`,
-    heightMm,
-    textPoints: (((fontSize * widthMm) / width) * 72) / 25.4,
-  };
 }
 
 function renderHistogramFigure(
@@ -405,6 +505,7 @@ function renderHistogramFigure(
   options: FigureOptions,
 ) {
   const {
+    axes,
     fontSize,
     lineHeight,
     padding,
@@ -419,7 +520,7 @@ function renderHistogramFigure(
   const percent = (value: number) => probabilityPercent(value, options.digits);
   const max = histogramScale(data.states);
   const tickWidth = measure(percent(max));
-  const left = Math.ceil(padding + lineHeight + tickWidth + 12);
+  const left = Math.ceil(padding + axes.spacing + tickWidth + 12);
   const plotWidth = Math.max(
     options.compact ? 300 : 340,
     Math.max(45, 4 * fontSize) * data.states.length,
@@ -443,7 +544,7 @@ function renderHistogramFigure(
   }
   const plotHeight = Math.max(
     options.compact ? 210 : 245,
-    measure(probabilityTitle) * 1.1,
+    axes.measure(probabilityTitle) * 1.1,
   );
   const bottom = top + plotHeight;
   const stroke = "#ccd8df";
@@ -489,29 +590,31 @@ function renderHistogramFigure(
   const axisY =
     bottom +
     Math.max(...states.map((lines) => lines.length)) * lineHeight +
-    fontSize +
+    axes.size +
     gap;
-  const horizontal = wrapLabel(data.axis, plotWidth, measure);
+  const horizontal = wrapLabel(data.axis, plotWidth, axes.measure);
   content.push(
-    label(
+    axes.label(
       horizontal,
       left + plotWidth / 2,
       axisY,
-      'data-axis-title="horizontal" font-weight="bold" text-anchor="middle"',
+      'data-axis-title="horizontal" text-anchor="middle"',
     ),
   );
   content.push(
-    `<g data-axis-title="vertical" transform="translate(${padding + fontSize},${(top + bottom) / 2}) rotate(-90)">${label([probabilityTitle], 0, 0, 'text-anchor="middle" font-weight="bold"')}</g>`,
+    `<g data-axis-title="vertical" transform="translate(${padding + axes.size},${(top + bottom) / 2}) rotate(-90)">${axes.label([probabilityTitle], 0, 0, 'text-anchor="middle"')}</g>`,
   );
   const height =
-    axisY + (horizontal.length - 1) * lineHeight + fontSize * 0.25 + padding;
-  const heightMm = (widthMm * height) / width;
-  const title = `${probabilityTitle} by state`;
-  return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img"><title>${title}</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${content.join("")}</g></svg>`,
-    heightMm,
-    textPoints: (((fontSize * widthMm) / width) * 72) / 25.4,
-  };
+    axisY + (horizontal.length - 1) * axes.spacing + axes.size * 0.25 + padding;
+  return finishFigure(
+    content,
+    width,
+    height,
+    widthMm,
+    options,
+    probabilityTitle + " by state",
+    fontSize,
+  );
 }
 
 export function renderQueryFigure(
@@ -524,6 +627,10 @@ export function renderQueryFigure(
     return renderHistogramFigure(data, widthMm, options);
   const percent = (p: number) => probabilityPercent(p, options.digits);
   const {
+    axes,
+    slices,
+    colorbarTitle,
+    colorbarTicks,
     fontSize,
     lineHeight,
     padding,
@@ -565,7 +672,12 @@ export function renderQueryFigure(
   const squareSize = Math.ceil(
     Math.max(
       colSpace,
-      (2.5 * fontSize) / rows.length,
+      (2.5 *
+        Math.max(
+          fontSize,
+          options.showColorbar === false ? 0 : colorbarTicks.size,
+        )) /
+        rows.length,
       ...rows.map((lines) => lines.length * lineHeight + 8),
     ),
   );
@@ -581,19 +693,27 @@ export function renderQueryFigure(
   const verticalTitle = wrapLabel(
     data.kind === "heatmap" ? data.rowAxis : data.axis,
     Math.max(26, plotHeight - 4),
-    measure,
+    axes.measure,
   );
   const x =
-    padding + verticalTitle.length * lineHeight + rowLabelWidth + gap + 4;
+    padding + verticalTitle.length * axes.spacing + rowLabelWidth + gap + 4;
   const scaleTitle =
     data.kind === "heatmap" && data.marginal
       ? "Marginal probability"
       : "Joint probability";
-  const scaleX = x + plotWidth + gap + 5;
+  const showColorbar =
+    data.kind === "heatmap" && options.showColorbar !== false;
+  const scaleX = x + plotWidth + (showColorbar ? gap + 5 : 0);
+  const thickness = options.colorbarThickness ?? 12;
+  const scalePercent = (p: number) =>
+    probabilityPercent(p, options.colorbarDigits ?? options.digits);
   const scaleWidth =
-    data.kind === "heatmap"
+    showColorbar && data.kind === "heatmap"
       ? Math.ceil(
-          Math.max(measure(scaleTitle), 24 + measure(percent(data.max))),
+          Math.max(
+            colorbarTitle.measure(scaleTitle),
+            thickness + 8 + colorbarTicks.measure(scalePercent(data.max)),
+          ),
         )
       : 0;
   const width =
@@ -611,26 +731,36 @@ export function renderQueryFigure(
   }
   function drawVerticalTitle(top: number, bottom: number) {
     content.push(
-      `<g data-axis-title="vertical" transform="translate(${padding + fontSize},${(top + bottom) / 2}) rotate(-90)">${label(verticalTitle, 0, 0, 'text-anchor="middle" font-weight="bold"')}</g>`,
+      `<g data-axis-title="vertical" transform="translate(${padding + axes.size},${(top + bottom) / 2}) rotate(-90)">${axes.label(verticalTitle, 0, 0, 'text-anchor="middle"')}</g>`,
     );
   }
   function drawHorizontalTitle(title: string) {
-    const lines = wrapLabel(title, plotWidth, measure);
+    const lines = wrapLabel(title, plotWidth, axes.measure);
     content.push(
-      label(
+      axes.label(
         lines,
         x + plotWidth / 2,
-        y + fontSize,
-        'data-axis-title="horizontal" text-anchor="middle" font-weight="bold"',
+        y + axes.size,
+        'data-axis-title="horizontal" text-anchor="middle"',
       ),
     );
-    y += (lines.length - 1) * lineHeight + fontSize * 1.25;
+    y += (lines.length - 1) * axes.spacing + axes.size * 1.25;
   }
   if (options.caption) heading(options.caption);
   if (data.kind === "heatmap") {
-    for (const slice of data.slice)
-      if (!options.hiddenSlices.includes(slice.id)) heading(slice.label);
-    y += fontSize + gap;
+    if (options.showSlices !== false) {
+      for (const slice of data.slice) {
+        if (options.hiddenSlices.includes(slice.id)) continue;
+        const lines = wrapLabel(
+          slice.label,
+          width - 2 * padding,
+          slices.measure,
+        );
+        content.push(slices.label(lines, padding, y + slices.size));
+        y += lines.length * slices.spacing + gap;
+      }
+    }
+    if (showColorbar) y += colorbarTitle.size + gap;
     const top = y;
     const colWidth = squareSize;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -665,29 +795,52 @@ export function renderQueryFigure(
     }
     const bottom = y;
     drawVerticalTitle(top, bottom);
-    const gradient = colors
-      .map(
-        (color, i) =>
-          `<stop offset="${i / (colors.length - 1)}" stop-color="${color}"/>`,
-      )
-      .join("");
-    content.push(
-      `<defs><linearGradient id="probability-scale" x1="0%" y1="100%" x2="0%" y2="0%">${gradient}</linearGradient></defs>`,
-    );
-    content.push(label([scaleTitle], scaleX, top - gap));
-    content.push(
-      `<rect data-colorbar="" x="${scaleX}" y="${top}" width="12" height="${bottom - top}" fill="${data.max ? "url(#probability-scale)" : colors[0]}" stroke="#b4bfc6" stroke-width="0.5" />`,
-    );
-    if (data.max) {
-      content.push(
-        label([percent(data.max)], scaleX + 20, top + fontSize * 0.8),
+    if (showColorbar) {
+      const barHeight = Math.max(
+        colorbarTicks.spacing,
+        (bottom - top) * (options.colorbarLength ?? 1),
       );
-      if (bottom - top >= 4 * fontSize)
+      const barTop = top + (bottom - top - barHeight) / 2;
+      const barBottom = barTop + barHeight;
+      const gradient = colors
+        .map(
+          (color, i) =>
+            `<stop offset="${i / (colors.length - 1)}" stop-color="${color}"/>`,
+        )
+        .join("");
+      content.push(
+        `<defs><linearGradient id="probability-scale" x1="0%" y1="100%" x2="0%" y2="0%">${gradient}</linearGradient></defs>`,
+      );
+      content.push(colorbarTitle.label([scaleTitle], scaleX, barTop - gap));
+      content.push(
+        `<rect data-colorbar="" x="${scaleX}" y="${barTop}" width="${thickness}" height="${barHeight}" fill="${data.max ? "url(#probability-scale)" : colors[0]}" stroke="#b4bfc6" stroke-width="0.5" />`,
+      );
+      const tickX = scaleX + thickness + 8;
+      if (data.max) {
         content.push(
-          label([percent(data.max / 2)], scaleX + 20, (top + bottom) / 2 + 4),
+          colorbarTicks.label(
+            [scalePercent(data.max)],
+            tickX,
+            barTop + colorbarTicks.size * 0.35,
+          ),
         );
+        if (barHeight >= 3 * colorbarTicks.spacing)
+          content.push(
+            colorbarTicks.label(
+              [scalePercent(data.max / 2)],
+              tickX,
+              (barTop + barBottom) / 2 + colorbarTicks.size * 0.35,
+            ),
+          );
+      }
+      content.push(
+        colorbarTicks.label(
+          [scalePercent(0)],
+          tickX,
+          barBottom + colorbarTicks.size * 0.35,
+        ),
+      );
     }
-    content.push(label([percent(0)], scaleX + 20, bottom));
     if (rotate) {
       for (const [j, lines] of columns.entries()) {
         const center = x + (j + 0.5) * colWidth;
@@ -767,12 +920,15 @@ export function renderQueryFigure(
     y += lineHeight + gap;
     drawHorizontalTitle("Probability");
   }
-  const height = y + padding;
-  const heightMm = (widthMm * height) / width;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${heightMm.toFixed(4)}mm" viewBox="0 0 ${width} ${height}" role="img"><title>${data.kind === "heatmap" ? `${scaleTitle} heatmap` : "Prior and posterior probabilities by state"}</title><rect width="100%" height="100%" fill="white"/><g font-family="${font}" font-size="${fontSize}" fill="#182b3b">${content.join("")}</g></svg>`;
-  return {
-    svg,
-    heightMm,
-    textPoints: (((fontSize * widthMm) / width) * 72) / 25.4,
-  };
+  return finishFigure(
+    content,
+    width,
+    y + padding,
+    widthMm,
+    options,
+    data.kind === "heatmap"
+      ? scaleTitle + " heatmap"
+      : "Prior and posterior probabilities by state",
+    fontSize,
+  );
 }

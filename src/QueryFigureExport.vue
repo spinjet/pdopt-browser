@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { download, downloadBytes, pngSizeSupported, svgToPng } from "./files";
 import {
   figurePalettes,
@@ -20,10 +20,59 @@ const dialog = ref<HTMLDialogElement>();
 const open = ref(false);
 const format = ref<"svg" | "png">("svg");
 const widthMm = ref(180);
+const autoHeight = ref(true);
+const heightMm = ref(120);
+const showColorbar = ref(true);
+const showSlices = ref(true);
+const colorbarDigits = ref<number | null>(null);
+const colorbarThickness = ref<number | null>(null);
+const colorbarLength = ref(100);
+const hasColorbar = computed(
+  () => props.data.kind === "heatmap" || props.data.kind === "cube",
+);
+const hasSlices = computed(
+  () =>
+    slice.value.length > 0 ||
+    (props.data.kind === "cube" && props.data.mode !== "solid"),
+);
+const textSizes = reactive({
+  axes: 100,
+  ticks: 100,
+  caption: 100,
+  slices: 100,
+  colorbarTitle: 100,
+  colorbarTicks: 100,
+});
+const textControls = computed(() =>
+  (
+    [
+      { key: "axes", name: "Axis names", visible: true },
+      { key: "ticks", name: "Plot ticks and values", visible: true },
+      {
+        key: "caption",
+        name: "Caption text",
+        visible: captionMode.value !== "none",
+      },
+      {
+        key: "slices",
+        name: "Slice label text",
+        visible: hasSlices.value && showSlices.value,
+      },
+      {
+        key: "colorbarTitle",
+        name: "Colorbar title",
+        visible: hasColorbar.value && showColorbar.value,
+      },
+      {
+        key: "colorbarTicks",
+        name: "Colorbar tick text",
+        visible: hasColorbar.value && showColorbar.value,
+      },
+    ] as const
+  ).filter((control) => control.visible),
+);
 const dpi = ref(300);
 const compact = ref(false);
-const axisScale = ref(100);
-const captionScale = ref(100);
 const captionMode = ref<"query" | "custom" | "none">("query");
 const customCaption = ref("");
 const palette = ref<FigurePalette>("teal");
@@ -58,8 +107,28 @@ const validWidth = computed(
     widthMm.value >= 30 &&
     widthMm.value <= 600,
 );
+const validHeight = computed(
+  () =>
+    autoHeight.value ||
+    (Number.isFinite(heightMm.value) &&
+      heightMm.value >= 30 &&
+      heightMm.value <= 600),
+);
+const validColorbar = computed(
+  () =>
+    !hasColorbar.value ||
+    !showColorbar.value ||
+    ((colorbarDigits.value === null ||
+      (Number.isInteger(colorbarDigits.value) &&
+        colorbarDigits.value >= 0 &&
+        colorbarDigits.value <= 8)) &&
+      (colorbarThickness.value === null ||
+        (Number.isFinite(colorbarThickness.value) &&
+          colorbarThickness.value >= 2 &&
+          colorbarThickness.value <= 40))),
+);
 const figure = computed(() =>
-  open.value && validWidth.value
+  open.value && validWidth.value && validHeight.value && validColorbar.value
     ? renderQueryFigure(exportData.value, widthMm.value, {
         caption: caption.value,
         palette:
@@ -69,8 +138,18 @@ const figure = computed(() =>
         digits: props.digits,
         hiddenSlices: hiddenSlices.value,
         compact: compact.value,
-        axisScale: axisScale.value / 100,
-        captionScale: captionScale.value / 100,
+        heightMm: autoHeight.value ? undefined : heightMm.value,
+        showColorbar: showColorbar.value,
+        showSlices: showSlices.value,
+        colorbarDigits: colorbarDigits.value ?? undefined,
+        colorbarThickness: colorbarThickness.value ?? undefined,
+        colorbarLength: colorbarLength.value / 100,
+        axisScale: textSizes.axes / 100,
+        tickScale: textSizes.ticks / 100,
+        captionScale: textSizes.caption / 100,
+        sliceScale: textSizes.slices / 100,
+        colorbarTitleScale: textSizes.colorbarTitle / 100,
+        colorbarTickScale: textSizes.colorbarTicks / 100,
       })
     : undefined,
 );
@@ -162,6 +241,19 @@ async function save() {
               step="any"
             />
           </label>
+          <label class="check"
+            ><input v-model="autoHeight" type="checkbox" /> Auto height</label
+          >
+          <label v-if="!autoHeight" class="field"
+            >Height (mm)
+            <input
+              v-model.number="heightMm"
+              type="number"
+              min="30"
+              max="600"
+              step="any"
+            />
+          </label>
           <label v-if="format === 'png'" class="field"
             >Resolution
             <select v-model.number="dpi">
@@ -207,38 +299,103 @@ async function save() {
             Download {{ format.toUpperCase() }}
           </button>
         </div>
-        <div class="figure-export-controls figure-typography">
-          <label class="check"
-            ><input v-model="compact" type="checkbox" /> Compact layout</label
-          >
-          <label class="field"
-            >Axes and labels ({{ axisScale }}%)
-            <input
-              v-model.number="axisScale"
-              aria-label="Axes and labels text size"
-              type="range"
-              min="60"
-              max="180"
-              step="5"
-            />
-          </label>
-          <label v-if="captionMode !== 'none'" class="field"
-            >Caption text ({{ captionScale }}%)
-            <input
-              v-model.number="captionScale"
-              aria-label="Caption text size"
-              type="range"
-              min="60"
-              max="180"
-              step="5"
-            />
-          </label>
-        </div>
+        <fieldset class="figure-slice-options">
+          <legend>Layout and visibility</legend>
+          <div class="figure-export-controls">
+            <label class="check"
+              ><input v-model="compact" type="checkbox" /> Compact layout</label
+            >
+            <label v-if="hasSlices" class="check"
+              ><input v-model="showSlices" type="checkbox" /> Show slice
+              labels</label
+            >
+            <label v-if="hasColorbar" class="check"
+              ><input v-model="showColorbar" type="checkbox" /> Show
+              colorbar</label
+            >
+          </div>
+        </fieldset>
+        <fieldset
+          v-if="hasColorbar && showColorbar"
+          class="figure-slice-options"
+        >
+          <legend>Colorbar</legend>
+          <div class="figure-export-controls">
+            <label class="field"
+              >Colorbar decimal places
+              <input
+                type="number"
+                min="0"
+                max="8"
+                step="1"
+                :value="colorbarDigits ?? ''"
+                :placeholder="String(digits)"
+                @input="
+                  colorbarDigits =
+                    ($event.target as HTMLInputElement).value === ''
+                      ? null
+                      : ($event.target as HTMLInputElement).valueAsNumber
+                "
+              />
+            </label>
+            <label class="field"
+              >Colorbar thickness
+              <input
+                type="number"
+                min="2"
+                max="40"
+                step="any"
+                :value="colorbarThickness ?? ''"
+                :placeholder="data.kind === 'cube' ? '9' : '12'"
+                @input="
+                  colorbarThickness =
+                    ($event.target as HTMLInputElement).value === ''
+                      ? null
+                      : ($event.target as HTMLInputElement).valueAsNumber
+                "
+              />
+            </label>
+            <label class="field"
+              >Colorbar length ({{ colorbarLength }}%)
+              <input
+                type="range"
+                min="25"
+                max="100"
+                step="5"
+                aria-label="Colorbar length"
+                v-model.number="colorbarLength"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <fieldset class="figure-slice-options">
+          <legend>Text sizes</legend>
+          <div class="figure-export-controls">
+            <label
+              v-for="control in textControls"
+              :key="control.key"
+              class="field"
+            >
+              {{ control.name }} ({{ textSizes[control.key] }}%)
+              <input
+                type="range"
+                min="60"
+                max="180"
+                step="5"
+                :aria-label="control.name + ' size'"
+                v-model.number="textSizes[control.key]"
+              />
+            </label>
+          </div>
+        </fieldset>
         <label v-if="captionMode === 'custom'" class="field figure-caption">
           Custom caption
           <textarea v-model="customCaption" rows="2" maxlength="600"></textarea>
         </label>
-        <fieldset v-if="slice.length" class="figure-slice-options">
+        <fieldset
+          v-if="slice.length && showSlices"
+          class="figure-slice-options"
+        >
           <legend>Slice labels</legend>
           <label v-for="entry in slice" :key="entry.id" class="check">
             <input
@@ -254,13 +411,18 @@ async function save() {
             {{ entry.label }}
           </label>
         </fieldset>
-        <p v-if="!validWidth">Enter a width between 30 and 600 mm.</p>
+        <p v-if="!validWidth || !validHeight">
+          Enter dimensions between 30 and 600 mm.
+        </p>
+        <p v-else-if="!validColorbar">
+          Enter 0–8 decimal places and a colorbar thickness of 2–40.
+        </p>
         <p v-else-if="figure" class="tiny">
           {{ widthMm }} × {{ figure.heightMm.toFixed(1) }} mm
           <template v-if="format === 'png' && pngSize">
             · {{ pngSize.width }} × {{ pngSize.height }} px
           </template>
-          · {{ figure.textPoints.toFixed(1) }} pt labels
+          · {{ figure.textPoints.toFixed(1) }} pt plot ticks
         </p>
         <p v-if="pngTooLarge" role="status">
           Reduce the width or resolution, or choose SVG.

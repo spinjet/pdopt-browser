@@ -12,4 +12,6 @@ Use **Solid cube** for opaque probability cells. **Cutaway** removes layers from
 
 Use **1D marginal** for a vertical-bar histogram of one target. Use the toolbar below it to select the variable and switch to the prior with **Show prior**. The posterior is the default. The export dialog lets you choose either distribution. Use **2D marginal** to show a heatmap for a pair from a query with three or more targets. A marginal sums over every state of each omitted target under the original query evidence. A slice shows only the combinations at its selected state. The marginal heatmap uses its own probability scale, and **Export figure** saves the displayed marginal.
 
-In **Export figure**, turn on **Compact layout** to reduce margins and spacing. **Axes and labels** sizes the plot text and **Caption text** adjusts the caption separately. The preview shows the layout used for both SVG and PNG.
+In **Export figure**, set the width in millimetres and keep **Auto height** or enter a custom height. The figure fits proportionally in those dimensions. **Compact layout** reduces the space around the plot. Choose a query expression, custom caption, or no caption. Hide the colorbar or slice labels where available, or select individual heatmap slice labels.
+
+Set the colorbar's length, thickness, and decimal places independently of the probabilities shown in cells. Under **Text sizes**, change the sizes of the caption, slice labels, axis names, plot ticks and values, colorbar title, and colorbar ticks. The preview is used for both SVG and PNG.

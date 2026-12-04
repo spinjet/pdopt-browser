@@ -651,13 +651,28 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
       .map(Number);
   expect(viewBox(compact)[0]).toBeLessThan(viewBox(svg)[0]);
   expect(viewBox(compact)[1]).toBeLessThan(viewBox(svg)[1]);
-  await figure
-    .getByRole("slider", { name: "Axes and labels text size" })
-    .press("End");
+  await figure.getByRole("slider", { name: "Axis names size" }).press("End");
   await figure.getByRole("slider", { name: "Caption text size" }).press("Home");
   const typography = await previewSvg();
-  expect(typography).toContain('font-size="23.4"');
+  expect(typography).toContain('data-axis-name="" font-size="23.4"');
   expect(typography).toContain('data-figure-caption="" font-size="7.8"');
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar decimal places" })
+    .fill("0");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar thickness" })
+    .fill("20");
+  const barHeight = (source: string) =>
+    Number(source.match(/data-colorbar=""[^>]*height="([\d.]+)"/)![1]);
+  const fullBar = await previewSvg();
+  expect(fullBar).toMatch(/data-colorbar=""[^>]*width="20"/);
+  expect(fullBar).toMatch(/data-colorbar-tick=""[^>]*><tspan[^>]*>0%/);
+  await figure.getByRole("slider", { name: "Colorbar length" }).press("Home");
+  expect(barHeight(await previewSvg())).toBeCloseTo(barHeight(fullBar) / 4);
+  await figure.getByRole("checkbox", { name: "Show colorbar" }).uncheck();
+  const withoutBar = await previewSvg();
+  expect(withoutBar).not.toContain("data-colorbar=");
+  expect(viewBox(withoutBar)[0]).toBeLessThan(viewBox(fullBar)[0]);
   await figure.getByRole("button", { name: "Close", exact: true }).click();
   await page.setViewportSize({ width: 320, height: 844 });
   const narrowBounds = (await firstCell.boundingBox())!;
@@ -975,16 +990,55 @@ test("inspects, rotates, zooms and exports a three-target cube with a linked sli
     new Set(['data-cube-cell="1"']),
   );
   expect(svg).toContain("18.750%");
+  const preview = figure.getByRole("img", {
+    name: "Preview of the exported query figure",
+  });
+  const markup = async () =>
+    decodeURIComponent((await preview.getAttribute("src"))!.split(",")[1]);
+  await figure.getByRole("checkbox", { name: "Auto height" }).uncheck();
+  await figure.getByRole("spinbutton", { name: "Width (mm)" }).fill("120");
+  await figure.getByRole("spinbutton", { name: "Height (mm)" }).fill("90");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar decimal places" })
+    .fill("1");
+  await figure
+    .getByRole("spinbutton", { name: "Colorbar thickness" })
+    .fill("21");
+  await figure.getByRole("slider", { name: "Colorbar length" }).press("Home");
+  await figure
+    .getByRole("slider", { name: "Colorbar title size" })
+    .press("End");
+  await figure
+    .getByRole("slider", { name: "Colorbar tick text size" })
+    .press("Home");
+  await figure
+    .getByRole("slider", { name: "Slice label text size" })
+    .press("End");
+  const adjusted = await markup();
+  expect(adjusted).toContain('width="120mm" height="90.0000mm"');
+  expect(adjusted).toMatch(/data-colorbar=""[^>]*height="21"/);
+  expect(adjusted).toMatch(
+    /data-colorbar-tick="" font-size="7.8"[^>]*><tspan[^>]*>18.8%/,
+  );
+  expect(adjusted).toContain('data-colorbar-title="" font-size="23.4"');
+  expect(adjusted).toContain('data-slice-label="" font-size="23.4"');
+  await figure.getByRole("checkbox", { name: "Show colorbar" }).uncheck();
+  await figure.getByRole("checkbox", { name: "Show slice labels" }).uncheck();
+  await figure
+    .getByRole("combobox", { name: "Caption", exact: true })
+    .selectOption("none");
+  expect(await markup()).not.toMatch(
+    /data-colorbar=|data-slice-label=|data-figure-caption=/,
+  );
   await figure
     .getByRole("combobox", { name: "Figure format" })
     .selectOption("png");
   const pngDownload = page.waitForEvent("download");
   await figure.getByRole("button", { name: "Download PNG" }).click();
-  expect(
-    (await readFile((await (await pngDownload).path())!))
-      .subarray(1, 4)
-      .toString(),
-  ).toBe("PNG");
+  const png = await readFile((await (await pngDownload).path())!);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect(png.readUInt32BE(16)).toBe(1417);
+  expect(png.readUInt32BE(20)).toBe(1063);
   await figure.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Diagram", exact: true }).click();
   await expect(
