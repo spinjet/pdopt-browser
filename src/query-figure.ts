@@ -268,12 +268,76 @@ function finishFigure(
   };
 }
 
+function cubeAxesOverlay(
+  data: CubeFigure,
+  scene: ReturnType<typeof cubeScene>,
+  fontSize: number,
+) {
+  const center = cubePlotSize / 2;
+  const inset = 8;
+  const extent = Math.max(
+    ...[scene.origin, ...scene.axisEnds].flatMap(({ x, y }) => [
+      Math.abs(x - center),
+      Math.abs(y - center),
+    ]),
+  );
+  const scale = Math.min(1, (center - inset) / extent);
+  const fit = ({ x, y }: { x: number; y: number }) => ({
+    x: center + (x - center) * scale,
+    y: center + (y - center) * scale,
+  });
+  const origin = fit(scene.origin);
+  const spacing = Math.ceil(fontSize * 1.25);
+  const measure = (text: string) => [...text].length * fontSize * 0.82;
+  const boxes: { left: number; top: number; right: number; bottom: number }[] =
+    [];
+  const axes = scene.axisEnds.map((point, index) => {
+    const end = fit(point);
+    const name = data.axes[index].label;
+    const lines = wrapLabel(name, 145, measure);
+    if (lines.length > 3)
+      lines.splice(2, lines.length - 2, lines[2].slice(0, -1) + "…");
+    const width = Math.max(...lines.map(measure));
+    const height = lines.length * spacing;
+    const left = Math.max(
+      inset,
+      Math.min(
+        end.x >= origin.x ? end.x + 7 : end.x - 7 - width,
+        cubePlotSize - inset - width,
+      ),
+    );
+    const preferred = Math.max(
+      inset,
+      Math.min(end.y - height / 2, cubePlotSize - inset - height),
+    );
+    const candidates = [
+      preferred,
+      ...boxes.flatMap((box) => [box.top - height - 3, box.bottom + 3]),
+    ]
+      .filter((y) => y >= inset && y + height <= cubePlotSize - inset)
+      .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+    const top =
+      candidates.find((y) =>
+        boxes.every(
+          (box) =>
+            left + width < box.left ||
+            left > box.right ||
+            y + height <= box.top ||
+            y >= box.bottom,
+        ),
+      ) ?? preferred;
+    boxes.push({ left, top, right: left + width, bottom: top + height });
+    return { end, name, lines, x: left, y: top + fontSize, spacing };
+  });
+  return { origin, axes, boxes };
+}
+
 export function renderCubePlot(
   data: CubeFigure,
   palette: FigurePalette,
   digits?: number,
   withTitles = false,
-  axisFontSize?: number,
+  axisFontSize = 13,
 ) {
   const scene = cubeScene(data);
   const elements: string[] = [];
@@ -285,23 +349,7 @@ export function renderCubePlot(
     `<line x1="${a.x.toFixed(2)}" y1="${a.y.toFixed(2)}" x2="${b.x.toFixed(2)}" y2="${b.y.toFixed(2)}" ${style}/>`;
   for (const [a, b] of scene.edges)
     elements.push(line(a, b, 'stroke="#94a9b7" stroke-width="1.25"'));
-  for (const [i, end] of scene.axisEnds.entries()) {
-    elements.push(
-      line(
-        scene.origin,
-        end,
-        `stroke="${cubeAxisColours[i]}" stroke-width="2.5"`,
-      ),
-    );
-    elements.push(
-      svgLabel(
-        [cubeAxisNames[i]],
-        end.x + 5,
-        end.y - 5,
-        `fill="${cubeAxisColours[i]}" font-weight="bold"${axisFontSize ? ` font-size="${axisFontSize}"` : ""}`,
-      ),
-    );
-  }
+  const opacity = (1 - data.transparency).toFixed(2);
   const stops = figurePalettes[palette].map(rgbFromHex);
   for (const face of scene.faces) {
     const title = withTitles
@@ -314,9 +362,39 @@ export function renderCubePlot(
       .map(({ x, y }) => `${x.toFixed(2)},${y.toFixed(2)}`)
       .join(" ");
     elements.push(
-      `<polygon data-cube-cell="${face.index}" points="${polygon}" fill="rgb(${rgb.join(",")})" stroke="#526b79" stroke-width="0.8">${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(face.probability, digits)}</title>` : ""}</polygon>`,
+      `<polygon data-cube-cell="${face.index}" points="${polygon}" fill="rgb(${rgb.join(",")})" stroke="#526b79" stroke-width="0.8" opacity="${opacity}"${data.transparency === 1 ? ' pointer-events="none"' : ""}>${withTitles ? `<title>${escapeXml(title)} · ${probabilityPercent(face.probability, digits)}</title>` : ""}</polygon>`,
     );
   }
+  const overlay = cubeAxesOverlay(data, scene, axisFontSize);
+  elements.push('<g data-cube-axes="" pointer-events="none">');
+  for (const { end } of overlay.axes)
+    elements.push(
+      line(
+        overlay.origin,
+        end,
+        'stroke="#fff" stroke-width="6" stroke-linecap="round"',
+      ),
+    );
+  for (const [i, { end }] of overlay.axes.entries())
+    elements.push(
+      line(
+        overlay.origin,
+        end,
+        `data-cube-axis="${i}" stroke="${cubeAxisColours[i]}" stroke-width="3.5" stroke-linecap="round"`,
+      ),
+    );
+  for (const [i, axis] of overlay.axes.entries()) {
+    elements.push(
+      `<g><title>${escapeXml(axis.name)}</title>${svgLabel(
+        axis.lines,
+        axis.x,
+        axis.y,
+        `data-cube-axis-label="${i}" fill="${cubeAxisColours[i]}" font-size="${axisFontSize}" font-weight="bold" stroke="white" stroke-width="3" stroke-linejoin="round" paint-order="stroke"`,
+        axis.spacing,
+      )}</g>`,
+    );
+  }
+  elements.push("</g>");
   return elements.join("");
 }
 
@@ -347,29 +425,25 @@ function renderCubeFigure(
     bottom = cubePlotSize;
   if (options.compact) {
     const scene = cubeScene(data);
-    const corners = scene.edges.flat();
-    left = Math.max(0, Math.floor(Math.min(...corners.map(({ x }) => x))) - 2);
+    const overlay = cubeAxesOverlay(data, scene, axes.size);
+    const corners = [
+      ...scene.edges.flat(),
+      overlay.origin,
+      ...overlay.axes.map((axis) => axis.end),
+      ...overlay.boxes.flatMap((box) => [
+        { x: box.left, y: box.top },
+        { x: box.right, y: box.bottom },
+      ]),
+    ];
+    left = Math.max(0, Math.floor(Math.min(...corners.map(({ x }) => x))) - 4);
     right = Math.min(
       cubePlotSize,
-      Math.ceil(
-        Math.max(
-          ...corners.map(({ x }) => x),
-          ...scene.axisEnds.map(({ x }) => x + axes.size + 8),
-        ),
-      ) + 2,
+      Math.ceil(Math.max(...corners.map(({ x }) => x))) + 4,
     );
-    top = Math.max(
-      0,
-      Math.floor(
-        Math.min(
-          ...corners.map(({ y }) => y),
-          ...scene.axisEnds.map(({ y }) => y - axes.size - 6),
-        ),
-      ) - 2,
-    );
+    top = Math.max(0, Math.floor(Math.min(...corners.map(({ y }) => y))) - 4);
     bottom = Math.min(
       cubePlotSize,
-      Math.ceil(Math.max(...corners.map(({ y }) => y))) + 2,
+      Math.ceil(Math.max(...corners.map(({ y }) => y))) + 4,
     );
   }
   const plotWidth = right - left;

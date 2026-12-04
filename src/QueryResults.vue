@@ -51,6 +51,7 @@ const showsHeatmap = computed(
 );
 const rotation = ref({ ...defaultCubeRotation });
 const zoom = ref(1);
+const transparency = ref(0);
 const cubeMode = ref<CubeMode>("solid");
 const cutSide = ref<"low" | "high">("high");
 const thresholdPercentOfMax = ref(0);
@@ -89,6 +90,7 @@ watch(
     showPriorMarginal.value = false;
     rotation.value = { ...defaultCubeRotation };
     zoom.value = 1;
+    transparency.value = 0;
     cubeMode.value = "solid";
     cutSide.value = "high";
     thresholdPercentOfMax.value = 0;
@@ -264,6 +266,7 @@ const cubeFigure = computed<CubeFigure>(() => {
     cutSide: cutSide.value,
     rotation: rotation.value,
     zoom: zoom.value,
+    transparency: transparency.value / 100,
   };
 });
 const barFigure = computed<
@@ -494,6 +497,7 @@ const figure = computed<QueryFigureData>(() => {
         v-if="presentation === 'cube'"
         v-model:rotation="rotation"
         v-model:zoom="zoom"
+        v-model:transparency="transparency"
         v-model:mode="cubeMode"
         v-model:cut-side="cutSide"
         v-model:threshold-percent-of-max="thresholdPercentOfMax"
