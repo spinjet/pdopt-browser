@@ -707,15 +707,25 @@ export function renderQueryFigure(
   const thickness = options.colorbarThickness ?? 12;
   const scalePercent = (p: number) =>
     probabilityPercent(p, options.colorbarDigits ?? options.digits);
-  const scaleWidth =
+  const tickX = scaleX + thickness + 8;
+  const scaleTitleLines = showColorbar
+    ? wrapLabel(scaleTitle, Math.max(26, plotHeight - 4), colorbarTitle.measure)
+    : [];
+  const titleX =
     showColorbar && data.kind === "heatmap"
-      ? Math.ceil(
-          Math.max(
-            colorbarTitle.measure(scaleTitle),
-            thickness + 8 + colorbarTicks.measure(scalePercent(data.max)),
-          ),
-        )
-      : 0;
+      ? tickX +
+        colorbarTicks.measure(scalePercent(data.max)) +
+        gap +
+        colorbarTitle.size
+      : scaleX;
+  const scaleWidth = showColorbar
+    ? Math.ceil(
+        titleX -
+          scaleX +
+          (scaleTitleLines.length - 1) * colorbarTitle.spacing +
+          colorbarTitle.size * 0.3,
+      )
+    : 0;
   const width =
     (data.kind === "heatmap"
       ? scaleX + scaleWidth
@@ -760,7 +770,7 @@ export function renderQueryFigure(
         y += lines.length * slices.spacing + gap;
       }
     }
-    if (showColorbar) y += colorbarTitle.size + gap;
+    if (showColorbar) y += Math.ceil(colorbarTicks.size * 0.45);
     const top = y;
     const colWidth = squareSize;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -811,11 +821,17 @@ export function renderQueryFigure(
       content.push(
         `<defs><linearGradient id="probability-scale" x1="0%" y1="100%" x2="0%" y2="0%">${gradient}</linearGradient></defs>`,
       );
-      content.push(colorbarTitle.label([scaleTitle], scaleX, barTop - gap));
+      content.push(
+        colorbarTitle.label(
+          scaleTitleLines,
+          0,
+          0,
+          `text-anchor="middle" transform="translate(${titleX},${(barTop + barBottom) / 2}) rotate(-90)"`,
+        ),
+      );
       content.push(
         `<rect data-colorbar="" x="${scaleX}" y="${barTop}" width="${thickness}" height="${barHeight}" fill="${data.max ? "url(#probability-scale)" : colors[0]}" stroke="#b4bfc6" stroke-width="0.5" />`,
       );
-      const tickX = scaleX + thickness + 8;
       if (data.max) {
         content.push(
           colorbarTicks.label(

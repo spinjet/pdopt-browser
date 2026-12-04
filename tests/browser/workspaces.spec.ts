@@ -667,6 +667,28 @@ test("a 10 by 10 result fits on a laptop and shares probabilities with the netwo
   const fullBar = await previewSvg();
   expect(fullBar).toMatch(/data-colorbar=""[^>]*width="20"/);
   expect(fullBar).toMatch(/data-colorbar-tick=""[^>]*><tspan[^>]*>0%/);
+  const scale = await page.evaluate((source) => {
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const bar = doc.querySelector("[data-colorbar]")!;
+    const title = doc.querySelector("[data-colorbar-title]")!;
+    const position = title.getAttribute("transform")!;
+    const translated = position.match(
+      /^translate\(([^,]+),([^)]+)\) rotate\(-90\)$/,
+    );
+    return {
+      title: title.textContent,
+      titleX: Number(translated?.[1]),
+      titleY: Number(translated?.[2]),
+      tickX: Number(
+        doc.querySelector("[data-colorbar-tick]")!.getAttribute("x"),
+      ),
+      barCenter:
+        Number(bar.getAttribute("y")) + Number(bar.getAttribute("height")) / 2,
+    };
+  }, fullBar);
+  expect(scale.title).toBe("Joint probability");
+  expect(scale.titleX).toBeGreaterThan(scale.tickX);
+  expect(scale.titleY).toBeCloseTo(scale.barCenter);
   await figure.getByRole("slider", { name: "Colorbar length" }).press("Home");
   expect(barHeight(await previewSvg())).toBeCloseTo(barHeight(fullBar) / 4);
   await figure.getByRole("checkbox", { name: "Show colorbar" }).uncheck();
