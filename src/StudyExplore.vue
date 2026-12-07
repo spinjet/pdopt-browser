@@ -32,7 +32,11 @@ function requirement(id: string) {
   return rule ? constraintLabel(props.study, rule) : id;
 }
 const predictedIds = computed(
-  () => new Set(props.run.validation.map((v) => v.id)),
+  () =>
+    new Set([
+      ...props.run.validation.map((v) => v.id),
+      ...props.run.designs.flatMap((row) => Object.keys(row.predicted.outputs)),
+    ]),
 );
 const pageSize = 30;
 const floatPosition = ref<{ left: number; top: number }>();
@@ -318,8 +322,8 @@ function dragMove(event: PointerEvent) {
       label="Pareto"
       :axes="objectives"
       :points="points"
-      :default-x="paretoX.id"
-      :default-y="paretoY.id"
+      :default-x="paretoX?.id ?? ''"
+      :default-y="paretoY?.id ?? ''"
       :selected="selection"
       :highlight="highlight"
       @select="select"
@@ -447,6 +451,7 @@ function dragMove(event: PointerEvent) {
               </th>
               <td>{{ d.region + 1 }}</td>
               <td>
+                <span v-if="d.outsideRetained">Outside retained cells · </span>
                 Predicted ·
                 {{ d.predicted.pareto ? "Pareto" : d.predicted.status }}
               </td>
