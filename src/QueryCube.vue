@@ -3,12 +3,10 @@ import { computed, ref, watch } from "vue";
 import {
   cubeAxisColours,
   cubeAxisNames,
-  cubePlotSize,
   cubePointValues,
   defaultCubeRotation,
   type CubeNormal,
   type CubeMode,
-  cubeScene,
   type CubeFigure,
   type CubeRotation,
 } from "./query-cube";
@@ -26,14 +24,15 @@ const props = defineProps<{
 }>();
 const rotation = defineModel<CubeRotation>("rotation", { required: true });
 const zoom = defineModel<number>("zoom", { required: true });
+const transparency = defineModel<number>("transparency", { required: true });
 const mode = defineModel<CubeMode>("mode", { required: true });
 const cutSide = defineModel<"low" | "high">("cutSide", { required: true });
-const empty = computed(() => !cubeScene(props.data).faces.length);
 const thresholdPercentOfMax = defineModel<number>("thresholdPercentOfMax", {
   required: true,
 });
 const emit = defineEmits<{ normal: [CubeNormal]; slice: [number] }>();
-const svg = computed(() => renderCubePlot(props.data, props.palette));
+const plot = computed(() => renderCubePlot(props.data, props.palette));
+const empty = computed(() => !plot.value.hasCells);
 const normalAxis = computed(() => props.data.axes[props.data.normal]);
 const percent = (probability: number) =>
   probabilityPercent(probability, props.digits);
@@ -59,6 +58,7 @@ function wheel(event: WheelEvent) {
 function reset() {
   rotation.value = { ...defaultCubeRotation };
   zoom.value = 1;
+  transparency.value = 0;
 }
 function inspect(event: PointerEvent) {
   const cell = (event.target as Element).closest("[data-cube-cell]");
@@ -156,10 +156,10 @@ function keyboard(event: KeyboardEvent) {
       @keydown.self="keyboard"
     >
       <svg
-        :viewBox="`0 0 ${cubePlotSize} ${cubePlotSize}`"
+        :viewBox="plot.viewBox"
         role="img"
         aria-label="3D joint probability cube"
-        v-html="svg"
+        v-html="plot.markup"
       />
       <div
         v-if="tooltip"
@@ -271,6 +271,19 @@ function keyboard(event: KeyboardEvent) {
             >{{ percent(data.minProbability) }} of
             {{ percent(data.max) }} max</span
           >
+        </label>
+        <label class="field cube-zoom">
+          Cube transparency
+          <input
+            v-model.number="transparency"
+            type="range"
+            aria-label="Cube transparency"
+            :aria-valuetext="transparency + '%'"
+            min="0"
+            max="100"
+            step="1"
+          />
+          <span>{{ transparency }}%</span>
         </label>
         <label class="field cube-zoom">
           Zoom
