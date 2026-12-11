@@ -578,3 +578,72 @@ test("saves explicit study constraints and searches a validated surrogate chain"
     study.getByRole("combobox", { name: "Estimator", exact: true }),
   ).toHaveValue("gaussian-process");
 });
+
+test("fits a full-domain study without running inference and reopens its result", async ({
+  page,
+}) => {
+  await page.goto(process.env.TEST_PATH || "/");
+  await page
+    .getByRole("button", { name: "Load cantilever beam example" })
+    .click();
+  await page.getByRole("tab", { name: "Optimisation Study" }).click();
+  await page.getByRole("button", { name: "New study" }).click();
+  await page.getByRole("button", { name: "Review and fit surrogates" }).click();
+  const search = page.getByRole("button", { name: "Search full domain" });
+  await expect(search).toBeEnabled();
+  await page
+    .getByRole("spinbutton", { name: "Evaluation budget per run" })
+    .fill("32");
+  await search.click();
+  const archive = page.getByRole("combobox", { name: "Saved runs" });
+  await expect(archive).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  const buffer = await readFile((await (await download).path())!);
+  const project = JSON.parse(buffer.toString());
+  expect(project.study.groupId).toBe("");
+  expect(project.studyArchives[0].runs[0]).toMatchObject({
+    domain: "full",
+    evaluationBudget: 32,
+  });
+  await page
+    .getByTestId("project-file")
+    .setInputFiles({
+      name: "study.json",
+      mimeType: "application/json",
+      buffer,
+    });
+  await expect(
+    page.getByText("Project and dataset opened.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Optimisation Study" }).click();
+  await archive.selectOption(project.studyArchives[0].id);
+  await expect(
+    page.getByRole("button", { name: "Design table", exact: true }),
+  ).toBeVisible();
+});
+
+test("runs paired domains with one fit and separate budgets", async ({
+  page,
+}) => {
+  await loadDesignQuery(page);
+  await page
+    .getByRole("button", { name: "Start study from this query" })
+    .click();
+  await page.getByRole("button", { name: "Review and fit surrogates" }).click();
+  await page
+    .getByRole("combobox", { name: "Search domain" })
+    .selectOption("paired");
+  const search = page.getByRole("button", { name: "Run both searches" });
+  await expect(search).toBeEnabled();
+  await search.click();
+  await expect(
+    page.getByRole("heading", { name: "Compare Pareto fronts" }),
+  ).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Inspect search run" })
+    .selectOption("1");
+  await expect(
+    page.getByRole("button", { name: "Design table", exact: true }),
+  ).toBeVisible();
+});
