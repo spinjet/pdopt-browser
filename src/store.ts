@@ -126,7 +126,7 @@ export const useProject = defineStore("project", () => {
     return { ...model, evidence: group.evidence ?? {}, queryGroups: [group] };
   }
   function copyModel(p: Project): Project {
-    const { study, savedResults, dataset, ...rest } = p;
+    const { study, studyArchives, savedResults, dataset, ...rest } = p;
     const descriptor = dataset && { ...dataset, embeddedCsv: undefined };
     return JSON.parse(JSON.stringify({ ...rest, dataset: descriptor }));
   }
@@ -887,6 +887,7 @@ export const useProject = defineStore("project", () => {
       delete p.dataset.embeddedCsv;
       if (embed && dataset.value) p.dataset.embeddedCsv = dataset.value.csv;
     }
+    if (!includeResults) delete p.studyArchives;
     if (includeResults) {
       const entries = [...cache].filter(([id, entry]) => isCurrent(id, entry));
       if (entries.length) {

@@ -41,8 +41,10 @@ export function searchStudy(
     violated: number;
     unevaluable: number;
   }) => void,
+  evaluationBudget?: number,
+  seed = 11593,
 ): StudyRun {
-  const rng = randomGenerator(11593);
+  const rng = randomGenerator(seed);
   const plan = buildStudyPlan(study);
   const objective = plan.objectives.map((v) => ({
     id: v.id,
@@ -58,12 +60,18 @@ export function searchStudy(
     ),
   );
   const designs: StudyDesign[] = [];
-  const budget = Math.max(
+  const legacyBudget = Math.max(
     1,
     Math.min(128, Math.floor(STUDY_BUDGET / retained.length)),
   );
   const summary = { feasible: 0, violated: 0, unevaluable: 0 };
   for (const [position, region] of retained.entries()) {
+    const budget =
+      evaluationBudget === undefined
+        ? legacyBudget
+        : Math.floor(evaluationBudget / retained.length) +
+          Number(position < evaluationBudget % retained.length);
+    if (!budget) break;
     const dimensions = Object.entries(region.bounds);
     const seen = new Set<string>();
     const local: StudyDesign[] = [];
@@ -176,6 +184,8 @@ export function searchStudy(
   return {
     designs,
     summary,
+    evaluationBudget: evaluationBudget ?? legacyBudget * retained.length,
+    searchSeed: seed,
     validation: models.map((model) => model.validation),
   };
 }

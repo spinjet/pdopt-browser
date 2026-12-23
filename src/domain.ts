@@ -207,8 +207,8 @@ export const studySchema = z.object({
   modelRevision: z.number().int().nonnegative(),
   sourceHash: z.string().optional(),
   snapshot: projectCoreSchema,
-  targetIds: z.array(z.string()).min(1).max(12),
-  shape: z.array(z.number().int().positive()).min(1).max(12),
+  targetIds: z.array(z.string()).max(12),
+  shape: z.array(z.number().int().positive()).max(12),
   posterior: z.array(finite.min(0).max(1)).min(1).max(4096),
   coverage: finite.gt(0).max(1),
   nodes: z.record(z.string(), studyNodeSchema),
@@ -220,6 +220,53 @@ export const studySchema = z.object({
     .min(0)
     .max(LIMITS.columns - 1)
     .optional(),
+});
+const runValues = z.record(z.string(), studyValueSchema);
+const runStatus = z.enum(["Pass", "Violated", "Unevaluable"]);
+const outcomesSchema = z.object({
+  id: z.string(),
+  status: runStatus,
+  values: runValues,
+  margin: finite.optional(),
+  reason: z.string().optional(),
+});
+export const savedStudyRunSchema = z.object({
+  domain: z.enum(["full", "reduced"]),
+  evaluationBudget: z.number().int().positive().max(12000),
+  searchSeed: z.number().int().nonnegative(),
+  summary: z.object({
+    feasible: z.number().int().nonnegative(),
+    violated: z.number().int().nonnegative(),
+    unevaluable: z.number().int().nonnegative(),
+  }),
+  designs: z
+    .array(
+      z.object({
+        id: z.string(),
+        region: z.number().int().nonnegative(),
+        inputs: runValues,
+        outsideRetained: z.boolean().optional(),
+        predicted: z.object({
+          outputs: runValues,
+          status: runStatus,
+          feasible: z.boolean(),
+          pareto: z.boolean(),
+          margins: z.record(z.string(), finite),
+          outcomes: z.array(outcomesSchema),
+          reason: z.string().optional(),
+          uncertainty: z.record(z.string(), finite),
+        }),
+      }),
+    )
+    .max(12000),
+});
+const studyArchiveSchema = z.object({
+  version: z.literal(1),
+  id: z.uuid(),
+  created: z.iso.datetime(),
+  problem: studySchema,
+  modelRevision: z.uuid(),
+  runs: z.array(savedStudyRunSchema).min(1).max(2),
 });
 export const projectSchema = projectCoreSchema.extend({
   schemaVersion: z.literal(6),
@@ -250,6 +297,7 @@ export const projectSchema = projectCoreSchema.extend({
     .max(100)
     .optional(),
   study: studySchema.optional(),
+  studyArchives: z.array(studyArchiveSchema).max(100).optional(),
 });
 export type Study = z.infer<typeof studySchema>;
 /** An explicit empty list means all constraints were removed by the engineer. */
@@ -562,8 +610,11 @@ export function validateProject(input: unknown): Project {
     const group = graph.queryGroups.find((g) => g.id === study.groupId);
     if (
       graph.id !== p.id ||
-      !group ||
-      JSON.stringify(group.targetIds) !== JSON.stringify(study.targetIds) ||
+      (study.groupId
+        ? !group ||
+          JSON.stringify(group.targetIds) !== JSON.stringify(study.targetIds)
+        : study.targetIds.length !== 0 ||
+          Object.keys(graph.evidence).length !== 0) ||
       JSON.stringify(shape) !== JSON.stringify(study.shape) ||
       study.shape.reduce((a, b) => a * b, 1) !== study.posterior.length ||
       Math.abs(study.posterior.reduce((a, b) => a + b, 0) - 1) > 1e-9 ||

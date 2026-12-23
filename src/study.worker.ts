@@ -6,10 +6,13 @@ import {
   resolveEvidence,
   variableSchema,
   studyValueSchema,
+  type StudyValue,
 } from "./domain";
+import { encode } from "./processing";
 import { infer } from "./engine";
 import {
   checkStudy,
+  fullDomainStudy,
   diagnosticProbabilities,
   selectRegions,
   studyObservedCounts,
@@ -136,10 +139,60 @@ self.onmessage = async ({ data }) => {
     } else if (op === "search") {
       if (!fitted || fitted.key !== payload.key)
         throw new Error("Fit the surrogates for the current setup first.");
-      const { retained } = selectRegions(study);
-      if (!retained.length)
-        throw new Error("There are no eligible design regions.");
-      result = searchStudy(study, retained, fitted.models, progress);
+      const settings = z
+        .object({
+          domain: z.enum(["full", "reduced", "paired"]),
+          budget: z.number().int().min(1).max(12000),
+          seed: z.number().int().min(0).max(0xffffffff),
+        })
+        .parse(payload);
+      const full = fullDomainStudy(study);
+      const reduced =
+        settings.domain === "full" ? [] : selectRegions(study).retained;
+      if (settings.domain !== "full" && (!study.groupId || !reduced.length))
+        throw new Error("Choose a query with eligible retained regions.");
+      if (settings.domain !== "full" && settings.budget < reduced.length)
+        throw new Error(
+          "Budget must allow at least one evaluation per retained region.",
+        );
+      const models = fitted.models;
+      const run = (domain: "full" | "reduced") => {
+        const output = searchStudy(
+          domain === "full" ? full : study,
+          domain === "full" ? selectRegions(full).retained : reduced,
+          models,
+          progress,
+          settings.budget,
+          settings.seed,
+        );
+        output.domain = domain;
+        if (domain === "full" && reduced.length) {
+          const indices = new Set(reduced.map((cell) => cell.index));
+          const targets = study.targetIds.map((id) =>
+            study.snapshot.variables.find((v) => v.id === id)!,
+          );
+          function inRetained(inputs: Record<string, StudyValue>) {
+            try {
+              const index = targets.reduce(
+                (index, v, axis) =>
+                  index * study.shape[axis] + encode(v, String(inputs[v.id])),
+                0,
+              );
+              return indices.has(index);
+            } catch {
+              return false;
+            }
+          }
+          for (const design of output.designs)
+            design.outsideRetained = !inRetained(design.inputs);
+        }
+        return output;
+      };
+      result = (
+        settings.domain === "paired"
+          ? (["full", "reduced"] as const)
+          : [settings.domain]
+      ).map(run);
     } else throw new Error("Unknown study operation.");
     self.postMessage({ id, result });
   } catch (error) {
